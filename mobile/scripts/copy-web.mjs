@@ -1,6 +1,7 @@
 // Copies the FamilyHub web app (repo root) into mobile/www, which Capacitor
 // bundles into the Android app. The web app stays the single source of truth.
 import { cpSync, mkdirSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { execSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,5 +25,11 @@ const indexPath = join(out, 'index.html');
 const html = readFileSync(indexPath, 'utf8');
 if (!html.includes('<head>')) throw new Error('index.html has no <head> to inject capacitor.js into');
 writeFileSync(indexPath, html.replace('<head>', '<head>\n  <script src="capacitor.js"></script>'));
+
+// When and from which commit this app was built — shown in the app's menu, and compared with the
+// latest APK on the android-latest release to tell whether a newer version is out
+let sha = (process.env.GITHUB_SHA || '').trim();
+if (!sha) { try { sha = execSync('git rev-parse HEAD', { cwd: root }).toString().trim(); } catch (e) {} }
+writeFileSync(join(out, '_build.json'), JSON.stringify({ builtAt: new Date().toISOString(), sha }));
 
 console.log(`copied web app into ${out}`);

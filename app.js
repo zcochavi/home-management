@@ -8309,6 +8309,43 @@ function _drawerItem(icon, label, onclick, opts = {}) {
   </button>`;
 }
 
+// ── App version (bottom of the menu) ──
+// The Android app: when it was built (_build.json, written by mobile/scripts/copy-web.mjs) and,
+// from the android-latest release (as the download page), whether a newer APK is out — by commit.
+// The website: the version of the page that's loaded.
+let _appVer = null, _appVerLatest;
+const _fmtVerDate = d => d.toLocaleString(getLang() === 'he' ? 'he-IL' : 'en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+async function _renderAppVersion() {
+  const box = el('drawerVersion');
+  if (!box) return;
+  const isHe = getLang() === 'he';
+  if (!_isNativeApp()) { // the website: the version the page loaded (app.js?v=…, set on deploy)
+    const v = (document.querySelector('script[src*="app.js?v="]')?.src.split('v=')[1] || '').split('&')[0];
+    box.innerHTML = v ? `${isHe ? 'גרסת האתר' : 'Website version'} · <span dir="ltr">${esc(v)}</span>` : '';
+    return;
+  }
+  if (_appVer === null) { try { _appVer = await (await fetch('_build.json', { cache: 'no-store' })).json(); } catch (e) { _appVer = false; } }
+  if (!_appVer) { box.textContent = ''; return; }
+  const built = new Date(_appVer.builtAt);
+  const line = `${isHe ? 'גרסת האפליקציה' : 'App version'} · ${_fmtVerDate(built)}`;
+  box.innerHTML = `<div>${line}</div><div class="drawer-version-state">${isHe ? 'בודק עדכונים…' : 'Checking for updates…'}</div>`;
+  if (_appVerLatest === undefined) {
+    try {
+      const r = await fetch('https://api.github.com/repos/zcochavi/home-management/releases/tags/android-latest', { headers: { Accept: 'application/vnd.github+json' } });
+      const rel = r.ok ? await r.json() : null;
+      const asset = rel?.assets?.find(a => /\.apk$/i.test(a.name));
+      _appVerLatest = rel ? { sha: rel.target_commitish || '', at: asset ? new Date(asset.updated_at) : null } : null;
+    } catch (e) { _appVerLatest = null; }
+  }
+  const st = box.querySelector('.drawer-version-state');
+  if (!st) return;
+  const L = _appVerLatest;
+  if (!L || !L.sha || !_appVer.sha) { st.textContent = ''; return; }
+  const same = L.sha.slice(0, 7) === _appVer.sha.slice(0, 7);
+  st.innerHTML = same ? `✓ ${isHe ? 'זו הגרסה האחרונה' : 'This is the latest version'}`
+    : `<a href="${PUBLIC_APP_URL}download.html" target="_blank" rel="noopener">⬇ ${isHe ? 'יש גרסה חדשה' : 'A newer version is out'}${L.at ? ` · ${_fmtVerDate(L.at)}` : ''}</a>`;
+  st.classList.toggle('new', !same);
+}
 function toggleMenu(btn) { _menuOpen ? closeMenu() : openMenu(btn); }
 
 function openMenu() {
@@ -8358,7 +8395,9 @@ function openMenu() {
     </nav>
     <div class="drawer-footer">
       ${signoutItem}
+      <div class="drawer-version" id="drawerVersion"></div>
     </div>`;
+  _renderAppVersion();
 
   const dd = el('menuDropdown');
   dd.style.display = 'flex';
