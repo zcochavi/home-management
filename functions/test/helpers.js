@@ -35,7 +35,7 @@ function fakeFirestore() {
       get: async () => {
         const docs = [...store.keys()]
           .filter(k => k.startsWith(path + '/') && !k.slice(path.length + 1).includes('/'))
-          .filter(k => filters.every(([f, op, v]) => ops[op](store.get(k)[f], v)))
+          .filter(k => filters.every(([f, op, v]) => ops[op](f.split('.').reduce((o, part) => o?.[part], store.get(k)), v)))
           .slice(0, max).map(snap);
         return { docs, size: docs.length };
       },
