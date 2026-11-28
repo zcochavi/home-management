@@ -6028,6 +6028,20 @@ function printClassSchedule(cid) {
   setTimeout(() => { try { win.print(); } catch(e) {} }, 300);
 }
 
+// Community feed order: what's still ahead first, by its due date and time (soonest first) — a
+// post without a date by when it was published — then what has passed (an event today whose time
+// is over included), the most recent first
+function _commPostOrder(a, b) {
+  const now = new Date(), today = _ymd(now), hm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+  const pub = e => { const ms = e.createdAt?.toMillis?.() ?? (typeof e.createdAt === 'number' ? e.createdAt : 0); return ms ? _ymd(new Date(ms)) + ' ' + new Date(ms).toTimeString().slice(0, 5) : ''; };
+  const key = e => e.date ? e.date + ' ' + (e.time || '') : pub(e);
+  const passed = e => !!e.date && (e.date < today || (e.date === today && !!e.time && e.time < hm));
+  const ap = passed(a), bp = passed(b);
+  if (ap !== bp) return ap ? 1 : -1;                 // ahead before passed
+  return ap ? key(b).localeCompare(key(a))           // passed: most recent first
+            : key(a).localeCompare(key(b));          // ahead: soonest first; undated by publish date
+}
+
 function renderCommCard(kid) {
   const cid    = classIdFor(kid.school);
   const cache  = _commCache[cid] || { classmates:[], classmateRoles:{}, events:[], gradeEvents:[], schoolEvents:[], pendingEvents:[], applications:[] };
@@ -6041,11 +6055,7 @@ function renderCommCard(kid) {
     if (!e.date) return postStillShown(e);
     const [ey,em,ed] = e.date.split('-').map(Number);
     return new Date(ey, em-1, ed) >= _cutoff;
-  }).sort((a,b) => {
-    const af = !a.date || a.date >= _today, bf = !b.date || b.date >= _today;
-    if (af !== bf) return af ? -1 : 1;        // upcoming before past
-    return (a.date||'').localeCompare(b.date||'');  // both asc
-  });
+  }).sort(_commPostOrder);
 
   return `<div class="card" id="commCard_${cid}">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
@@ -7981,7 +7991,7 @@ async function mgmtRemoveSubject(name) {
 
 // ── Grocery Settings ─────────────────────
 function openGrocerySettings()  { renderGroceryCats(); renderGsPrices(); el('grocerySettingsPanel').classList.remove('hidden'); }
-// Prices in the supermarket settings: the same settings as the price card's ⚙️ (only with the switch)
+// Prices in the supermarket settings (only with the switch): show prices, where I shop, branches to compare
 function renderGsPrices() {
   const box = el('gsPricesCard');
   if (!box) return;
@@ -7989,17 +7999,13 @@ function renderGsPrices() {
   const cfg = _gpCfg() || {};
   const cmp = cfg.compare?.mode === 'mine' && cfg.compare.stores?.length
     ? (cfg.compare.stores.length === 1 ? 'סניף אחד שבחרתם' : cfg.compare.stores.length + ' סניפים שבחרתם') : 'כל הסניפים בעיר שלכם';
+  const on = !!(cfg.on && cfg.store);
   box.innerHTML = `<div class="card gs-prices">
     <div class="card-title">💰 מחירים</div>
-    <div class="gs-prices-rows">
-      <div><span>מחירים ברשימה</span><b>${cfg.on && cfg.store ? 'מופעלים' : 'כבויים'}</b></div>
-      <div><span>רשת וסניף</span><b>${cfg.store ? esc((cfg.chainName || '') + ' · ' + (cfg.storeLabel || '')) : 'לא נבחר'}</b></div>
-      <div><span>השוואת מחירים</span><b>${cmp}</b></div>
-    </div>
-    <div class="gs-prices-btns">
-      <button class="gp-btn" onclick="openGpSettings()">רשת וסניף</button>
-      <button class="gp-btn2" onclick="openGpCompareSettings()" ${cfg.store ? '' : 'disabled'}>סניפים להשוואה</button>
-    </div>
+    <label class="gs-row"><span>הצג מחירים ברשימה<small>מחיר ליד כל פריט וסה״כ משוער לקנייה</small></span>
+      <input type="checkbox" class="gp-toggle" ${on ? 'checked' : ''} onchange="_gpSetOn(this.checked)"></label>
+    <button class="gs-row" onclick="openGpSettings()"><span>היכן אני קונה<small>${cfg.store ? esc((cfg.chainName || '') + ' · ' + (cfg.storeLabel || '')) : 'עוד לא נבחר סניף'}</small></span><span class="gp-row-go">${cfg.store ? 'שינוי' : 'בחירה'} ‹</span></button>
+    <button class="gs-row" onclick="openGpCompareSettings()" ${cfg.store ? '' : 'disabled'}><span>סניפים להשוואה<small>${cmp}</small></span><span class="gp-row-go">שינוי ‹</span></button>
   </div>`;
 }
 function closeGrocerySettings() { el('grocerySettingsPanel').classList.add('hidden'); }
@@ -11121,7 +11127,7 @@ function _gpTotalHtml() {
     <div class="gp-total-row">
       <div><div class="gp-total-lbl">סה"כ משוער</div>
         <div class="gp-total-big">${_gpError && !priced.length ? '—' : _gpMoney(sum).replace('.00', '')}${loading ? ' <span class="gp-muted" style="font-size:12px">…</span>' : ''}</div></div>
-      <button class="gp-store-chip" onclick="openGpSettings()">${esc(cfg.chainName || 'חצי חינם')} · ${esc(cfg.storeLabel || '')} ⚙️</button>
+      <button class="gp-store-chip" onclick="openGpSettings()" title="${_gpWhereQuestion()}">📍 ${esc(cfg.chainName || 'חצי חינם')} · ${esc(cfg.storeLabel || '')}</button>
     </div>
     ${sum ? `<div class="gp-meter"><i style="width:${Math.round(cartSum / sum * 100)}%"></i></div>` : ''}
     ${priced.length ? `<div class="gp-cmp-row"><button class="gp-cmp-btn" onclick="openGpCompare()">⚖️ השוואה בין סניפים</button></div>` : ''}
@@ -11180,7 +11186,9 @@ function openGpPicker(poolId) {
     <div class="gp-search-row">
       <input class="g-input gp-search" id="gpSearch" value="${esc(p.name)}" placeholder="שם המוצר, מותג, גודל — או מספר הברקוד"
         oninput="_gpSearchSoon()" onkeydown="if(event.key==='Enter')_gpSearchNow()">
-      <button class="gp-scan-btn" onclick="el('gpScanIn').click()" aria-label="צילום ברקוד" title="צילום ברקוד">📷</button>
+      <button class="gp-scan-btn" onclick="el('gpScanCam').click()" aria-label="צילום ברקוד" title="צילום ברקוד">📷</button>
+      <button class="gp-scan-btn" onclick="el('gpScanIn').click()" aria-label="ברקוד מתמונה בגלריה" title="ברקוד מתמונה בגלריה">🖼️</button>
+      <input type="file" id="gpScanCam" accept="image/*" capture="environment" style="display:none" onchange="_gpScanPhoto(this)">
       <input type="file" id="gpScanIn" accept="image/*" style="display:none" onchange="_gpScanPhoto(this)">
     </div>
     <div id="gpResults" class="gp-results"><div class="gp-muted gp-center">מחפש…</div></div>
@@ -11263,7 +11271,16 @@ async function _gpSearchNow() {
     const cheapest = comparable.filter(r => r.unit === unit).sort((a, b) => a.unitPrice - b.unitPrice)[0];
     window._gpLastResults = Object.fromEntries(res.map(r => [String(r.code), r]));
     if (d.byCode && !(d.results || []).length) { // a barcode the branch doesn't sell
-      box.innerHTML = `<div class="gp-muted gp-center">הברקוד ${esc(q)} לא נמצא בסניף הזה. נסו לחפש לפי השם.</div>`;
+      const sim = d.similar || [];
+      if (!d.seenAs) { box.innerHTML = `<div class="gp-muted gp-center">הברקוד ${esc(q)} לא נמצא בסניף הזה. נסו לחפש לפי השם.</div>`; return; }
+      window._gpLastResults = Object.fromEntries(sim.map(r => [String(r.code), r]));
+      box.innerHTML = `<div class="gp-barcode-miss">הברקוד הוא של <b>${esc(d.seenAs.name)}</b>${d.seenAs.chainName ? ` (נמכר ב${esc(d.seenAs.chainName)})` : ''} — אבל לא בסניף הזה.${sim.length ? ' מוצרים דומים כאן:' : ' נסו לחפש לפי השם.'}</div>`
+        + sim.map(r => `
+        <button class="gp-opt${String(r.code) === String(cur) ? ' sel' : ''}" onclick="_gpPick(${poolId}, '${esc(String(r.code))}')">
+          <span class="gp-radio"></span>
+          <span class="gp-opt-main"><span class="gp-opt-n">${esc(r.name)}</span><span class="gp-opt-m">${esc(r.maker || '')}</span></span>
+          <span class="gp-opt-p">${_gpMoney(r.price)}<span>${r.weighted ? 'לק"ג' : r.unitPrice && r.unit ? `${_gpMoney(r.unitPrice)} ל${esc(_gpUnit(r.unit))}` : ''}</span></span>
+        </button>`).join('');
       return;
     }
     box.innerHTML = res.length ? res.map(r => `
@@ -11469,8 +11486,8 @@ async function openGpCompareSettings(chain) {
   const cmp = cfg.compare || { mode: 'city', stores: [] };
   const ch = _gpCmpSetChain = chain || _gpCmpSetChain || cfg.chain || 'hatzi-hinam';
   const chosen = new Set((cmp.stores || []).map(st => st.chain + ':' + st.id));
-  const chains = _gpChains || GP_CHAINS_FALLBACK;
   const render = () => {
+    const chains = _gpChains || GP_CHAINS_FALLBACK; // read when drawn: the list may arrive after opening
     const data = _gpStoresBy[ch], f = _gpCmpSetFilter.trim();
     const all = data?.stores, list = all && f ? all.filter(st => (st.label + ' ' + (st.city || '')).includes(f)) : all;
     _gpSheet(`
@@ -11535,6 +11552,11 @@ function _gpToggleCompareStore(chain, id) {
 
 // Settings: prices on/off, the chain and the branch
 const GP_CHAINS_FALLBACK = [{ id: 'hatzi-hinam', name: 'חצי חינם' }];
+// "Where do you usually shop?" — in the member's gender (את / אתה; את/ה when not set)
+function _gpWhereQuestion() {
+  const g = getMembers().find(m => m.name === S.user)?.gender;
+  return g === 'female' || g === 'girl' ? 'היכן את בדרך כלל קונה?' : g === 'male' || g === 'boy' ? 'היכן אתה בדרך כלל קונה?' : 'היכן את/ה בדרך כלל קונה?';
+}
 async function openGpSettings(chain) {
   const cfg = _gpCfg() || {};
   _gpSettingsChain = chain || _gpSettingsChain || cfg.chain || 'hatzi-hinam';
@@ -11547,12 +11569,8 @@ async function openGpSettings(chain) {
     const chains = _gpChains || GP_CHAINS_FALLBACK;
     const mine = st => ch === (cfg.chain || 'hatzi-hinam') && st.id === cfg.store;
     _gpSheet(`
-      <div class="gp-sheet-h">מחירים ברשימת הקניות</div>
-      <div class="gp-sheet-sub">מחירים מהקובץ היומי שהרשת מפרסמת לפי חוק שקיפות המחירים</div>
-      <label class="gp-row"><span>הצג מחירים ברשימה</span>
-        <input type="checkbox" class="gp-toggle" ${cfg.on ? 'checked' : ''} onchange="_gpSetOn(this.checked)"></label>
-      <button class="gp-row gp-row-btn" onclick="openGpCompareSettings()"><span>⚖️ השוואת מחירים<small>${cfg.compare?.mode === 'mine' && cfg.compare.stores?.length
-        ? `${cfg.compare.stores.length === 1 ? 'סניף אחד שבחרתם' : cfg.compare.stores.length + ' סניפים שבחרתם'}` : 'כל הסניפים בעיר שלכם'}</small></span><span class="gp-row-go">שינוי ‹</span></button>
+      <div class="gp-sheet-h">${_gpWhereQuestion()}</div>
+      <div class="gp-sheet-sub">המחירים ברשימה יהיו לפי הסניף הזה (מהקובץ היומי שהרשת מפרסמת לפי חוק שקיפות המחירים)</div>
       <div class="gp-sheet-sec">רשת</div>
       <div class="gp-chains">${chains.filter((c, i) => _gpAllChains || i < 8 || c.id === ch).map(c => `<button class="gp-chain${c.id === ch ? ' sel' : ''}" onclick="_gpStoreFilter='';openGpSettings('${esc(c.id)}')">${esc(c.name)}</button>`).join('')}
         ${!_gpAllChains && chains.length > 8 ? `<button class="gp-chain gp-chain-more" onclick="_gpAllChains=true;openGpSettings()">עוד ${chains.length - 8} רשתות</button>` : ''}</div>
@@ -11589,7 +11607,8 @@ function _gpStoresHtml(stores, mine) {
     + (stores.length > list.length ? `<div class="gp-muted gp-center">ועוד ${stores.length - list.length} — חפשו לפי עיר</div>` : '');
 }
 function _gpSetOn(on) {
-  _gpSaveCfg({ on }); // shown once a branch is chosen too
+  if (on && !_gpCfg()?.store) { openGpSettings(); return; } // a branch first (choosing one turns prices on)
+  _gpSaveCfg({ on });
   if (on) _gpRefresh(true);
 }
 function _gpSetStore(id) {
@@ -15344,26 +15363,76 @@ function _tutDefs() {
         },
         {
           sel: '#poolAddWrap',
+          before: () => switchGrocerySection('pool'),
           title: 'הוספת מוצר למאגר',
           text: 'לחצו ➕ הוסף פריט להוספת מוצר חדש.\nניתן לבחור קטגוריה וסוג יחידה — יחידות (×) או משקל (ק"ג).',
         },
         {
           sel: '#grocerySec-pool .card',
+          before: () => switchGrocerySection('pool'),
           title: 'שליחה לרשימת הקניות',
           text: 'לחיצה על מוצר מוסיפה אותו לרשימה הפעילה — לחיצה חוזרת מסירה אותו.\nשינוי הכמות כאן מעדכן אוטומטית את הכמות המבוקשת ברשימה.',
         },
         {
           sel: '#grocerySec-pool .card',
+          before: () => switchGrocerySection('pool'),
           title: 'עריכה ומחיקה',
           text: mob
-            ? 'החליקו מוצר שמאלה לחשיפת כפתורי עריכה ומחיקה.'
-            : 'לחצו ⋮ ליד מוצר לתפריט עריכה ומחיקה.\nניתן גם להחליק שמאלה.',
+            ? 'החליקו מוצר שמאלה לחשיפת כפתורי עריכה ומחיקה.' + (_gpOn() ? '\nבעריכה אפשר גם לבחור את המוצר בסניף ואת משקל היחידה.' : '')
+            : 'לחצו ⋮ ליד מוצר לתפריט עריכה ומחיקה.\nניתן גם להחליק שמאלה.' + (_gpOn() ? '\nבעריכה אפשר גם לבחור את המוצר בסניף ואת משקל היחידה.' : ''),
+        },
+        {
+          sel: '.gfill-btn',
+          title: '✨ מלא לי את הרשימה',
+          text: 'לחיצה אחת ממלאת את הרשימה במה שכנראה צריך הפעם — לפי כל כמה זמן אתם קונים כל מוצר, עונות השנה ומה שלא נקנה בפעם הקודמת.\nכל פריט שנוסף מסומן ב-✨, ואפשר לבטל מיד.',
+          before: () => switchGrocerySection('shopping'),
+          when: () => !!_smartFillBtnHtml(),
+        },
+        {
+          sel: '.gsugg-card',
+          title: '💡 אולי שכחתם?',
+          text: 'מוצרים שבדרך כלל כבר הייתם קונים בשלב הזה, ומה שלא הובא בקנייה הקודמת — להוספה בלחיצה, או ✕ לדלג הפעם.',
+          before: () => switchGrocerySection('shopping'),
+        },
+        {
+          sel: '.gp-invite',
+          title: '💰 מחירים ברשימה',
+          text: 'בוחרים רשת וסניף, ורואים ליד כל פריט כמה הוא עולה וכמה תעלה כל הקנייה.',
+          before: () => switchGrocerySection('shopping'),
+          when: () => _gpFeature() && !_gpOn(),
+        },
+        {
+          sel: '.gp-total-card',
+          title: '💰 סה״כ משוער',
+          text: 'כמה תעלה הקנייה בסניף שלכם, וכמה כבר בעגלה.\nליד כל פריט — המחיר שלו (~ = לפי משקל). לחיצה על שם המוצר פותחת בחירת מוצר: חיפוש לפי שם, מספר ברקוד או צילום 📷.\n📍 — הסניף שבו אתם קונים (לחיצה להחלפה).',
+          before: () => switchGrocerySection('shopping'),
+          when: () => _gpOn(),
+        },
+        {
+          sel: '.gp-cmp-btn',
+          title: '⚖️ השוואה בין סניפים',
+          text: 'כמה הייתה עולה אותה רשימה בסניפים אחרים — כל הסניפים בעיר, או רק הסניפים הקבועים שלכם (בוחרים בהגדרות).\nלחיצה על סניף מראה את המחיר של כל פריט שם, ואפשר לעבור אליו.',
+          before: () => switchGrocerySection('shopping'),
+          when: () => _gpOn(),
         },
         {
           sel: '#grocerySec-shopping .card',
           title: 'בזמן הקניה',
-          text: 'ליד שם כל מוצר מוצגת הכמות המבוקשת.\nניתן לשנות את הכמות שהבאתם בפועל — אם פחות מהמבוקש, הצבע ישתנה לכתום.\nבסיום לחצו ✓ סיימתי לקנות: הקניה תישמר בהיסטוריה וההורים האחרים יקבלו התראה על פריטים שלא הובאו.',
+          text: () => 'ליד שם כל מוצר מוצגת הכמות המבוקשת.\nניתן לשנות את הכמות שהבאתם בפועל — אם פחות מהמבוקש, הצבע ישתנה לכתום.\nבסיום לחצו ✓ סיימתי לקנות: הקניה תישמר בהיסטוריה וההורים האחרים יקבלו התראה על פריטים שלא הובאו.'
+            + (_gpOn() ? '\nעם מחירים — נשאל גם כמה יצא בקופה, כדי שההוצאות בסטטיסטיקה יהיו מדויקות.' : ''),
           before: () => switchGrocerySection('shopping'),
+        },
+        {
+          sel: '#grocerySec-history .hist-stats-btn',
+          title: '📊 סטטיסטיקה',
+          text: () => 'בלשונית ההיסטוריה: כל כמה זמן קונים כל מוצר, באיזו כמות ובאיזו עונה — ולחיצה על מוצר מראה את כל הפרטים שלו.'
+            + (_gpOn() ? '\nעם מחירים — גם כמה הוצאתם בכל חודש, על מה הולך הכי הרבה כסף, ואיך המחיר של כל מוצר השתנה.' : ''),
+          before: () => switchGrocerySection('history'),
+        },
+        {
+          sel: '#tabSettingsBtn',
+          title: '⚙️ הגדרות סופרמרקט',
+          text: () => 'קטגוריות המוצרים' + (_gpFeature() ? ', וגם המחירים: הצגת מחירים ברשימה, היכן אתם קונים והסניפים להשוואה.' : '.'),
         },
       ],
       onEnd: () => switchGrocerySection('pool'),
@@ -15408,7 +15477,7 @@ function startTutorial(tab) {
   const def = _tutDefs()[tab];
   if (!def?.steps?.length) return;
   _tutTabKey = tab;
-  _tutSteps  = def.steps;
+  _tutSteps  = def.steps.filter(st => { try { return !st.when || st.when(); } catch (e) { return false; } });
   _tutIdx    = 0;
   _tutShowStep(0);
 }
@@ -15443,7 +15512,7 @@ function _tutShowStep(idx) {
     }
 
     const titleEl = el('tutTitle'); if (titleEl) titleEl.textContent = step.title;
-    const textEl  = el('tutText');  if (textEl)  textEl.textContent  = step.text;
+    const textEl  = el('tutText');  if (textEl)  textEl.textContent  = typeof step.text === 'function' ? step.text() : step.text;
     const nextBtn = el('tutNextBtn'); if (nextBtn) nextBtn.textContent = idx === _tutSteps.length - 1 ? 'סיום ✓' : 'הבא ›';
     const dotsEl  = el('tutDots');
     if (dotsEl) dotsEl.innerHTML = _tutSteps.map((_, i) =>
