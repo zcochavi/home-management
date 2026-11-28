@@ -10703,7 +10703,7 @@ function renderShoppingList() {
         onchange="updateListQty(${item.id},this.value)">
       <span class="qty-unit-label">${unitLabel}</span>
       <button class="cart-btn" onclick="moveToCart(${item.id})" aria-label="${t('toCart')}">${_ico.cart}</button>
-      ${ed?`<button class="del-btn" onclick="removeFromShoppingList(${item.id})">${_ico.trash}</button>`:''}
+      ${ed?`<button class="slist-x" onclick="removeFromShoppingList(${item.id})" aria-label="הסרה מהרשימה" title="הסרה מהרשימה">×</button>`:''}
     </div>`;
   }
 
