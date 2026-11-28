@@ -11880,22 +11880,26 @@ function _smartFillPlan() {
   });
   return [...plan.values()];
 }
-function _smartFillBtnHtml() {
-  if (!isParent() || !_purchaseLog || (_purchaseLog.trips?.n || 0) < 3) return '';
-  return `<div class="gfill-bar"><button class="gfill-btn" onclick="smartFillList()">✨ מלא לי את הרשימה</button></div>`;
-}
-function smartFillList() {
-  const plan = _smartFillPlan();
-  if (!plan.length) { showToast('נראה שיש לכם הכל 🙂 לפי ההרגלים שלכם אין מה להוסיף הפעם', 'info'); return; }
-  const before = S.shoppingList.map(x => x.id);
-  const added = plan.map((it, i) => {
+// What a tap would add: the plan, as list items (each pool item once, nothing already listed)
+function _smartFillItems() {
+  const listed = new Set([...S.shoppingList, ...S.inCart].map(y => y.poolId).filter(Boolean));
+  const seen = new Set();
+  return _smartFillPlan().map((it, i) => {
     const pool = _poolForName(it.name, it.codes);
     const qty = pool?.lastQty || it.qty || 1;
     return { id: Date.now() + i, ...(pool ? { poolId: pool.id, category: pool.category } : {}), name: pool?.name || it.name,
       qty, qtyType: pool?.qtyType || it.qtyType || 'count', requestedQty: qty, smart: true, smartWhy: it.why };
-  }).filter((x, i, arr) => !x.poolId || ![...S.shoppingList, ...S.inCart].some(y => y.poolId === x.poolId)
-    && arr.findIndex(y => y.poolId === x.poolId) === i); // the same pool item once
-  if (!added.length) { showToast('נראה שיש לכם הכל 🙂 לפי ההרגלים שלכם אין מה להוסיף הפעם', 'info'); return; }
+  }).filter(x => !x.poolId || (!listed.has(x.poolId) && !seen.has(x.poolId) && seen.add(x.poolId)));
+}
+function _smartFillBtnHtml() {
+  if (!isParent() || !_purchaseLog || (_purchaseLog.trips?.n || 0) < 3) return '';
+  if (!_smartFillItems().length) return ''; // nothing to add: no button
+  return `<div class="gfill-bar"><button class="gfill-btn" onclick="smartFillList()">✨ מלא לי את הרשימה</button></div>`;
+}
+function smartFillList() {
+  const before = S.shoppingList.map(x => x.id);
+  const added = _smartFillItems();
+  if (!added.length) { renderShoppingList(); return; } // (the button is only shown when there's something)
   S.shoppingList.push(...added);
   _smartJustAdded = new Set(added.map(x => x.id));
   _smartUndo = before;
