@@ -29,7 +29,7 @@ Prices only add fields; nothing existing is changed or removed:
 
 - pool items: `barcode`, `productName`, `barcodeSkip`, `lastPrice`, `unitGrams`, and per chain
   `barcodes`, `productNames`, `lastPrices`
-- shopping history entries: `price`, `total`, `chain`, `chainName`, `code` on bought items (`code` on missed ones too); `est` and `paid` (the estimated and the actually paid total) on the trip
+- shopping history entries: `price`, `total`, `chain`, `chainName`, `code`, `estimated` on bought items (`code` on missed ones too); `est` and `paid` (the estimated and the actually paid total) on the trip
 - purchase statistics (`stats/purchases`): per item `prices`, `spent`, `codes`, `qtyType`, per month `trips.spend` / `trips.spendTrips`
 - family document: `groceryPrices` (`on`, `store`, `storeLabel`, `chainName`, `chain`, `dismissed`, `compare`)
 

@@ -10856,7 +10856,8 @@ async function doneShopping() {
       const line = _gpOn() ? _gpLine(x) : null;
       if (line?.state === 'priced') {
         b.price = line.pr.price; b.total = Math.round(line.total * 100) / 100; b.chain = _gpChain(); b.chainName = _gpCfg()?.chainName || '';
-        if (line.pool) _gpSetLastPrice(line.pool, line.pr.price);
+        if (line.pr.estimated) b.estimated = true; // an average of other branches, not this branch's price
+        else if (line.pool) _gpSetLastPrice(line.pool, line.pr.price);
       }
       return b;
     }),
@@ -11047,8 +11048,29 @@ function _gpRefresh(force) {
       _gpLoading = null;
       if (S.tab === 'grocery' && _grocerySection === 'shopping') renderShoppingList();
       if (S.tab === 'grocery' && _grocerySection === 'stats' && _gstatItem) renderGroceryStats(); // today's price
+      _gpEstimate();
     });
   return _gpLoading;
+}
+// Products on the list the family's branch doesn't list: an estimated price — the average across
+// the family's comparison branches (or, by default or when none of them has it, every branch in
+// the city). Real barcodes only (a chain's own codes mean nothing elsewhere).
+let _gpEst = {}, _gpEstAsked = new Set(), _gpEstFor = '', _gpEstLoading = false;
+function _gpEstimate() {
+  const cfg = _gpCfg();
+  if (!_gpOn() || _gpEstLoading || !cfg) return;
+  const own = cfg.compare?.mode === 'mine' ? (cfg.compare.stores || []).map(st => ({ chain: st.chain, id: st.id })) : [];
+  const sig = _gpChain() + ':' + cfg.store + '|' + own.map(st => st.chain + ':' + st.id).join(',');
+  if (sig !== _gpEstFor) { _gpEst = {}; _gpEstAsked = new Set(); _gpEstFor = sig; }
+  const codes = [...new Set([...S.shoppingList, ...S.inCart].map(x => _gpBarcode(S.groceryPool.find(p => p.id === x.poolId))).filter(Boolean))]
+    .filter(c => !_gpPrices[c] && _gpAsked.has(c) && !_gpLocalCode(c) && !_gpEstAsked.has(c));
+  if (!codes.length) return;
+  codes.forEach(c => _gpEstAsked.add(c));
+  _gpEstLoading = true;
+  _gpFetch('estimate', { store: cfg.store }, { codes, stores: own })
+    .then(d => { if (_gpEstFor === sig) Object.assign(_gpEst, d.estimates || {}); })
+    .catch(e => console.warn('price estimate:', e))
+    .finally(() => { _gpEstLoading = false; if (S.tab === 'grocery' && _grocerySection === 'shopping') renderShoppingList(); });
 }
 // Typical weight of one unit (grams), for products sold by weight but listed in units. Matched
 // against the item's name, then the product's — the first match wins, so "תפוח אדמה" before "תפוח".
@@ -11074,8 +11096,9 @@ function _gpLine(item) {
   const pool = S.groceryPool.find(p => p.id === item.poolId);
   const code = _gpBarcode(pool);
   if (!code) return { state: 'unlinked', pool };
-  const pr = _gpPrices[code];
-  if (!pr) return { state: _gpLoading || !_gpAsked.has(code) ? 'loading' : 'missing', pool, code };
+  let pr = _gpPrices[code];
+  if (!pr && _gpEst[code]) { const e = _gpEst[code]; pr = { code, name: e.name, price: e.avg, weighted: e.weighted, estimated: true, n: e.n, min: e.min, max: e.max, source: e.source }; }
+  if (!pr) return { state: _gpLoading || !_gpAsked.has(code) || (!_gpLocalCode(code) && (_gpEstLoading || !_gpEstAsked.has(code))) ? 'loading' : 'missing', pool, code };
   const qty = Number(item.qty ?? 1) || 1;
   const last = _gpLastPrice(pool);
   const delta = last && Math.abs(pr.price - last) >= 0.05 ? pr.price - last : 0;
@@ -11086,7 +11109,7 @@ function _gpLine(item) {
     const kg = qty * grams / 1000;
     return { state: 'priced', pool, code, pr, total: pr.price * kg, est: true, kg, delta };
   }
-  return { state: 'priced', pool, code, pr, total: pr.price * qty, est: !!pr.weighted, delta };
+  return { state: 'priced', pool, code, pr, total: pr.price * qty, est: !!pr.weighted || !!pr.estimated, delta };
 }
 function _gpProductLine(line, poolId) {
   const pick = `onclick="openGpPicker(${poolId});event.stopPropagation()"`;
@@ -11106,7 +11129,9 @@ function _gpPriceHtml(line, qty) {
   const d = line.delta;
   const badge = d ? `<span class="gp-delta ${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${Math.abs(d).toFixed(2)}</span>` : '';
   const mult = !line.est && qty > 1 ? `<span class="gp-mult">${qty} × ${line.pr.price.toFixed(2)}</span>` : '';
-  return `<div class="gp-price"><b class="${line.est ? 'gp-est' : ''}">${line.est ? '~' : ''}${_gpMoney(line.total)}</b>${badge || mult}</div>`;
+  // the branch doesn't list it: the average elsewhere, marked (tap for where it comes from)
+  const estChip = line.pr.estimated ? `<span class="gp-estchip" onclick="_gpEstInfo('${esc(String(line.pr.code))}');event.stopPropagation()" role="button">מחיר משוער</span>` : '';
+  return `<div class="gp-price"><b class="${line.est ? 'gp-est' : ''}">${line.est ? '~' : ''}${_gpMoney(line.total)}</b>${estChip || badge || mult}</div>`;
 }
 // The card above the list: the estimated total, what is already in the cart, and the branch
 function _gpTotalHtml() {
@@ -11117,12 +11142,14 @@ function _gpTotalHtml() {
   const cartSum = priced.filter(o => o.cart).reduce((s, o) => s + o.l.total, 0);
   const left = lines.filter(o => o.l.state !== 'priced' && o.l.state !== 'loading');
   const loading = lines.some(o => o.l.state === 'loading');
-  const est = priced.some(o => o.l.est);
+  const est = priced.some(o => o.l.est && !o.l.pr.estimated);
+  const estimated = priced.filter(o => o.l.pr.estimated).length;
   const when = _gpMeta?.fileTime ? new Date(_gpMeta.fileTime) : null;
   const whenTxt = when ? `מחירים מ-${when.getUTCDate()}.${when.getUTCMonth() + 1}` : '';
   const notes = [];
   if (left.length) notes.push(left.length === 1 ? `${left[0].x.name} לא בחשבון` : `${left.length} פריטים לא בחשבון`);
   if (est) notes.push('~ לפי משקל');
+  if (estimated) notes.push(estimated === 1 ? 'פריט אחד במחיר משוער' : `${estimated} פריטים במחיר משוער`);
   return `<div class="gp-total-card">
     <div class="gp-total-row">
       <div><div class="gp-total-lbl">סה"כ משוער</div>
@@ -11274,7 +11301,12 @@ async function _gpSearchNow() {
       const sim = d.similar || [];
       if (!d.seenAs) { box.innerHTML = `<div class="gp-muted gp-center">הברקוד ${esc(q)} לא נמצא בסניף הזה. נסו לחפש לפי השם.</div>`; return; }
       window._gpLastResults = Object.fromEntries(sim.map(r => [String(r.code), r]));
-      box.innerHTML = `<div class="gp-barcode-miss">הברקוד הוא של <b>${esc(d.seenAs.name)}</b>${d.seenAs.chainName ? ` (נמכר ב${esc(d.seenAs.chainName)})` : ''} — אבל לא בסניף הזה.${sim.length ? ' מוצרים דומים כאן:' : ' נסו לחפש לפי השם.'}</div>`
+      box.innerHTML = `<div class="gp-barcode-miss">הברקוד הוא של <b>${esc(d.seenAs.name)}</b>${d.seenAs.chainName ? ` (נמכר ב${esc(d.seenAs.chainName)})` : ''} — אבל לא בסניף הזה.</div>
+        <button class="gp-opt gp-opt-elsewhere" onclick="_gpPickElsewhere(${poolId}, '${esc(q.replace(/\D/g, ''))}', this.dataset.name)" data-name="${esc(d.seenAs.name)}">
+          <span class="gp-radio"></span>
+          <span class="gp-opt-main"><span class="gp-opt-n">🔗 בכל זאת המוצר הזה</span><span class="gp-opt-m">במחיר משוער — הממוצע בסניפים אחרים</span></span>
+        </button>
+        ${sim.length ? '<div class="gp-sheet-sec gp-other">או מוצר דומה בסניף שלכם:</div>' : ''}`
         + sim.map(r => `
         <button class="gp-opt${String(r.code) === String(cur) ? ' sel' : ''}" onclick="_gpPick(${poolId}, '${esc(String(r.code))}')">
           <span class="gp-radio"></span>
@@ -11294,6 +11326,25 @@ async function _gpSearchNow() {
   } catch (e) {
     if (seq === _gpSearchSeq) box.innerHTML = `<div class="gp-muted gp-center">החיפוש לא הצליח. נסו שוב.</div>`;
   }
+}
+function _gpEstInfo(code) {
+  const e = _gpEst[code];
+  if (!e) return;
+  const where = e.source === 'chosen' ? 'הסניפים שבחרתם להשוואה' : 'הסניפים בעיר שלכם';
+  _alert(`💡 מחיר משוער\n\nהסניף שלכם לא מפרסם את המוצר הזה, אז המחיר הוא הממוצע ב${e.n === 1 ? 'סניף אחד' : e.n + ' סניפים'} מ${where}: ${_gpMoney(e.avg)}${e.n > 1 ? ` (בין ${_gpMoney(e.min)} ל-${_gpMoney(e.max)})` : ''}${e.weighted ? ' לק"ג' : ''}.`);
+}
+// From the barcode search: link a product the branch doesn't sell — priced by the estimate
+function _gpPickElsewhere(poolId, code, name) {
+  const p = S.groceryPool.find(x => x.id === poolId);
+  if (!p) return;
+  const chain = _gpChain();
+  p.barcodes = { ...(p.barcodes || {}), [chain]: String(code) };
+  p.productNames = { ...(p.productNames || {}), [chain]: name };
+  if (chain === 'hatzi-hinam') { p.barcode = String(code); p.productName = name; }
+  delete p.barcodeSkip;
+  _gpAsked.add(String(code)); _gpEstAsked.delete(String(code));
+  saveGrocery(); _gpCloseSheet(); renderShoppingList(); renderPool();
+  _gpEstimate();
 }
 function _gpPick(poolId, code) {
   const p = S.groceryPool.find(x => x.id === poolId), r = window._gpLastResults?.[code];
