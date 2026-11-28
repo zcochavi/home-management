@@ -8309,6 +8309,43 @@ function _drawerItem(icon, label, onclick, opts = {}) {
   </button>`;
 }
 
+// ── App version (bottom of the menu) ──
+// The Android app: when it was built (_build.json, written by mobile/scripts/copy-web.mjs) and,
+// from the android-latest release (as the download page), whether a newer APK is out — by commit.
+// The website: the version of the page that's loaded.
+let _appVer = null, _appVerLatest;
+const _fmtVerDate = d => d.toLocaleString(getLang() === 'he' ? 'he-IL' : 'en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+async function _renderAppVersion() {
+  const box = el('drawerVersion');
+  if (!box) return;
+  const isHe = getLang() === 'he';
+  if (!_isNativeApp()) { // the website: the version the page loaded (app.js?v=…, set on deploy)
+    const v = (document.querySelector('script[src*="app.js?v="]')?.src.split('v=')[1] || '').split('&')[0];
+    box.innerHTML = v ? `${isHe ? 'גרסת האתר' : 'Website version'} · <span dir="ltr">${esc(v)}</span>` : '';
+    return;
+  }
+  if (_appVer === null) { try { _appVer = await (await fetch('_build.json', { cache: 'no-store' })).json(); } catch (e) { _appVer = false; } }
+  if (!_appVer) { box.textContent = ''; return; }
+  const built = new Date(_appVer.builtAt);
+  const line = `${isHe ? 'גרסת האפליקציה' : 'App version'} · ${_fmtVerDate(built)}`;
+  box.innerHTML = `<div>${line}</div><div class="drawer-version-state">${isHe ? 'בודק עדכונים…' : 'Checking for updates…'}</div>`;
+  if (_appVerLatest === undefined) {
+    try {
+      const r = await fetch('https://api.github.com/repos/zcochavi/home-management/releases/tags/android-latest', { headers: { Accept: 'application/vnd.github+json' } });
+      const rel = r.ok ? await r.json() : null;
+      const asset = rel?.assets?.find(a => /\.apk$/i.test(a.name));
+      _appVerLatest = rel ? { sha: rel.target_commitish || '', at: asset ? new Date(asset.updated_at) : null } : null;
+    } catch (e) { _appVerLatest = null; }
+  }
+  const st = box.querySelector('.drawer-version-state');
+  if (!st) return;
+  const L = _appVerLatest;
+  if (!L || !L.sha || !_appVer.sha) { st.textContent = ''; return; }
+  const same = L.sha.slice(0, 7) === _appVer.sha.slice(0, 7);
+  st.innerHTML = same ? `✓ ${isHe ? 'זו הגרסה האחרונה' : 'This is the latest version'}`
+    : `<a href="${PUBLIC_APP_URL}download.html" target="_blank" rel="noopener">⬇ ${isHe ? 'יש גרסה חדשה' : 'A newer version is out'}${L.at ? ` · ${_fmtVerDate(L.at)}` : ''}</a>`;
+  st.classList.toggle('new', !same);
+}
 function toggleMenu(btn) { _menuOpen ? closeMenu() : openMenu(btn); }
 
 function openMenu() {
@@ -8358,7 +8395,9 @@ function openMenu() {
     </nav>
     <div class="drawer-footer">
       ${signoutItem}
+      <div class="drawer-version" id="drawerVersion"></div>
     </div>`;
+  _renderAppVersion();
 
   const dd = el('menuDropdown');
   dd.style.display = 'flex';
@@ -11841,22 +11880,26 @@ function _smartFillPlan() {
   });
   return [...plan.values()];
 }
-function _smartFillBtnHtml() {
-  if (!isParent() || !_purchaseLog || (_purchaseLog.trips?.n || 0) < 3) return '';
-  return `<div class="gfill-bar"><button class="gfill-btn" onclick="smartFillList()">✨ מלא לי את הרשימה</button></div>`;
-}
-function smartFillList() {
-  const plan = _smartFillPlan();
-  if (!plan.length) { showToast('נראה שיש לכם הכל 🙂 לפי ההרגלים שלכם אין מה להוסיף הפעם', 'info'); return; }
-  const before = S.shoppingList.map(x => x.id);
-  const added = plan.map((it, i) => {
+// What a tap would add: the plan, as list items (each pool item once, nothing already listed)
+function _smartFillItems() {
+  const listed = new Set([...S.shoppingList, ...S.inCart].map(y => y.poolId).filter(Boolean));
+  const seen = new Set();
+  return _smartFillPlan().map((it, i) => {
     const pool = _poolForName(it.name, it.codes);
     const qty = pool?.lastQty || it.qty || 1;
     return { id: Date.now() + i, ...(pool ? { poolId: pool.id, category: pool.category } : {}), name: pool?.name || it.name,
       qty, qtyType: pool?.qtyType || it.qtyType || 'count', requestedQty: qty, smart: true, smartWhy: it.why };
-  }).filter((x, i, arr) => !x.poolId || ![...S.shoppingList, ...S.inCart].some(y => y.poolId === x.poolId)
-    && arr.findIndex(y => y.poolId === x.poolId) === i); // the same pool item once
-  if (!added.length) { showToast('נראה שיש לכם הכל 🙂 לפי ההרגלים שלכם אין מה להוסיף הפעם', 'info'); return; }
+  }).filter(x => !x.poolId || (!listed.has(x.poolId) && !seen.has(x.poolId) && seen.add(x.poolId)));
+}
+function _smartFillBtnHtml() {
+  if (!isParent() || !_purchaseLog || (_purchaseLog.trips?.n || 0) < 3) return '';
+  if (!_smartFillItems().length) return ''; // nothing to add: no button
+  return `<div class="gfill-bar"><button class="gfill-btn" onclick="smartFillList()">✨ מלא לי את הרשימה</button></div>`;
+}
+function smartFillList() {
+  const before = S.shoppingList.map(x => x.id);
+  const added = _smartFillItems();
+  if (!added.length) { renderShoppingList(); return; } // (the button is only shown when there's something)
   S.shoppingList.push(...added);
   _smartJustAdded = new Set(added.map(x => x.id));
   _smartUndo = before;
