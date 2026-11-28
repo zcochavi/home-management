@@ -2855,7 +2855,24 @@ function _gpSimilar(items, name) {
   }
   return [...out.values()];
 }
-exports.groceryPricesTlv = onRequestV2({ ...TLV_OPTS, timeoutSeconds: 120, memory: '1GiB', cors: true }, async (req, res) => {
+// Every chain's branches in a city (the given one, or the city of the given branch)
+async function _gpCityStores(chain, storeId, cityName) {
+  let city = String(cityName || '');
+  if (!city && storeId) {
+    const st = (await cpStores(chain)).find(x => chainPrices.sameStore(x.storeId, storeId));
+    city = st ? chainPrices.cityName(st.city) || '' : '';
+  }
+  if (!city) return null;
+  const out = [];
+  await Promise.all(Object.values(chainPrices.CHAINS).map(async c => {
+    try {
+      (await cpStores(c.slug)).filter(st => chainPrices.sameCity(st, city) && !chainPrices.notAShop(st))
+        .forEach(st => out.push({ chain: c.slug, chainName: c.name, id: String(st.storeId), label: chainPrices.storeLabel(st) }));
+    } catch (e) { console.warn('city stores', c.slug, e.message); }
+  }));
+  return { city, stores: out };
+}
+exports.groceryPricesTlv = onRequestV2({ ...TLV_OPTS, timeoutSeconds: 300, memory: '2GiB', cors: true }, async (req, res) => {
   res.set('Cache-Control', 'no-store');
   try {
     const op = String(req.query.op || '');
@@ -2867,20 +2884,45 @@ exports.groceryPricesTlv = onRequestV2({ ...TLV_OPTS, timeoutSeconds: 120, memor
       return res.json({ chains: Object.values(chainPrices.CHAINS).sort((a, b) => rank(a) - rank(b)).map(c => ({ id: c.slug, name: c.name })) });
     }
     if (op === 'city') { // every chain's branches in the city of the given branch (or &city=)
-      let city = String(req.query.city || '');
-      if (!city && req.query.store) {
-        const st = (await cpStores(chain)).find(x => chainPrices.sameStore(x.storeId, req.query.store));
-        city = st ? chainPrices.cityName(st.city) || '' : '';
+      const r = await _gpCityStores(chain, req.query.store, req.query.city);
+      if (!r) return res.status(404).json({ error: 'city unknown' });
+      return res.json(r);
+    }
+    if (op === 'estimate') {
+      // POST {codes, stores?: [{chain, id}]} → per barcode the average price across those branches
+      // (the family's comparison branches), else across every branch in the family branch's city
+      let body = req.body;
+      if (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) { body = {}; } }
+      if (Buffer.isBuffer(body)) { try { body = JSON.parse(body.toString('utf8')); } catch (e) { body = {}; } }
+      const codes = [...new Set((body?.codes || []).map(String).filter(c => /^\d{8,14}$/.test(c)))].slice(0, 80);
+      const home = chain + ':' + String(req.query.store || '');
+      const chosen = (body?.stores || []).filter(st => st && chainPrices.CHAINS[st.chain] && st.id && st.chain + ':' + st.id !== home).slice(0, 15);
+      const out = {};
+      const collect = async (list, source) => {
+        const want = codes.filter(c => !out[c]);
+        if (!want.length || !list.length) return;
+        const per = {};
+        const queue = [...list];
+        await Promise.all(Array.from({ length: 6 }, async () => {
+          while (queue.length) {
+            const st = queue.shift();
+            try {
+              const d = await _gpLoad(st.chain, st.id);
+              want.forEach(c => { const o = d.byCode.get(c); if (o && o.price > 0) (per[c] ||= []).push(o); });
+            } catch (e) { /* a branch without a file today: skip */ }
+          }
+        }));
+        Object.entries(per).forEach(([c, os]) => {
+          const ps = os.map(o => o.price), avg = ps.reduce((a, b) => a + b, 0) / ps.length;
+          out[c] = { avg: Math.round(avg * 100) / 100, min: Math.min(...ps), max: Math.max(...ps), n: ps.length, name: os[0].name, weighted: !!os[0].weighted, source };
+        });
+      };
+      if (chosen.length) await collect(chosen, 'chosen');
+      if (codes.some(c => !out[c])) {
+        const city = await _gpCityStores(chain, req.query.store);
+        if (city) await collect(city.stores.filter(st => st.chain + ':' + st.id !== home), 'city');
       }
-      if (!city) return res.status(404).json({ error: 'city unknown' });
-      const out = [];
-      await Promise.all(Object.values(chainPrices.CHAINS).map(async c => {
-        try {
-          (await cpStores(c.slug)).filter(st => chainPrices.sameCity(st, city) && !chainPrices.notAShop(st))
-            .forEach(st => out.push({ chain: c.slug, chainName: c.name, id: String(st.storeId), label: chainPrices.storeLabel(st) }));
-        } catch (e) { console.warn('city stores', c.slug, e.message); }
-      }));
-      return res.json({ city, stores: out });
+      return res.json({ estimates: out });
     }
     if (op === 'check') { // admin check: can every chain's branch list be read? (?op=check&chains=a,b)
       const want = String(req.query.chains || '').split(',').filter(c => chainPrices.CHAINS[c]);
