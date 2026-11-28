@@ -260,6 +260,15 @@ function createHandler({ db, auth, FieldValue, adminUid, baseUrl: fixedBase, now
   const tokens  = db.collection('mcpTokens');
   const grantUse = db.collection('mcpGrants'); // {grantId}: {lastUsedAt} — shown in "Connected apps"
   const USE_WRITE_MS = 5 * 60 * 1000;          // record use at most every 5 minutes per connection
+  // A post with the same title and date this family made in the last 10 minutes (a retried call)
+  async function findRecentDuplicate(coll, familyUid, title, date) {
+    try {
+      const snap = await coll.where('postedBy.familyUid', '==', familyUid).get();
+      const hit = snap.docs.find(d => { const x = d.data(); const ms = createdMs(x);
+        return sameText(x.title) === sameText(title) && (x.date || '') === (date || '') && ms != null && now() - ms < 10 * 60 * 1000; });
+      return hit ? hit.id : null;
+    } catch (e) { return null; } // never block a post on this check
+  }
   const _usedAt = new Map();
 
   // Where a connection was approved from, by the address Claude asked to return to
@@ -977,12 +986,18 @@ function createHandler({ db, auth, FieldValue, adminUid, baseUrl: fixedBase, now
 
       const summary = { title, type: type.id, date: date || null, time: time || null, location: location || null, class: classLabel(school), kid: kid.member.name };
       if (!direct) {
-        const ref = await db.collection('schoolClasses').doc(cid).collection('pendingEvents').add({ ...docData, status: 'pending' });
+        const pend = db.collection('schoolClasses').doc(cid).collection('pendingEvents');
+        const dupP = await findRecentDuplicate(pend, identity.familyUid, title, date);
+        if (dupP) return { status: 'pending_approval', event_id: dupP, ...summary, message: 'This was already sent for approval a moment ago — not sent again.', open_in_app: APP_URL };
+        const ref = await pend.add({ ...docData, status: 'pending' });
         return { status: 'pending_approval', event_id: ref.id, ...summary, message: 'Sent to the class committee for approval. It appears in the community once approved.', open_in_app: APP_URL };
       }
       let coll = 'schoolClasses', docId = cid;
       if (scope === 'grade')  { coll = 'schoolGrades'; docId = gradeIdFor(school) || cid; }
       if (scope === 'school') { coll = 'schools';      docId = schoolIdFor(school) || cid; }
+      // The same post from this family in the last 10 minutes (a retried call): return it, don't post twice
+      const dup = await findRecentDuplicate(db.collection(coll).doc(docId).collection('events'), identity.familyUid, title, date);
+      if (dup) return { status: 'published', event_id: dup, scope, ...summary, message: 'This was already posted a moment ago — not posted again.', open_in_app: APP_URL };
       const ref = await db.collection(coll).doc(docId).collection('events').add(docData);
       return { status: 'published', event_id: ref.id, scope, ...summary, message: 'Published. Parents in the ' + scope + ' were notified.', open_in_app: APP_URL };
     },

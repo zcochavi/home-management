@@ -625,3 +625,23 @@ test('connections: where each was made from, and when it was last used', async (
   assert.ok(a2.access_token);
   assert.equal((await list())[0].source, new URL(CLAUDE_CB).hostname);
 });
+
+test('create_community_event: a retried call within 10 minutes is not posted twice', async (t) => {
+  const s = await setup(); t.after(s.srv.close);
+  const yossi = (await s.connect({ memberName: 'יוסי' })).access_token;
+  const ev = { title: 'מילים להכתבה באנגלית', type: 'trip', date: '2026-12-01', kid_name: 'נועה' };
+  const first = await s.call(yossi, 'create_community_event', ev);
+  assert.equal(first.data.status, 'published');
+  // the stored post, as Firestore returns it: a timestamp from a minute ago
+  const path = `schoolClasses/${CID}/events/${first.data.event_id}`;
+  const minuteAgo = Date.parse('2026-11-13T10:00:00Z') - 60e3;
+  s.db.store.set(path, { ...s.db.store.get(path), createdAt: minuteAgo });
+  const again = await s.call(yossi, 'create_community_event', { ...ev, title: ' מילים להכתבה  באנגלית ' });
+  assert.equal(again.data.event_id, first.data.event_id);
+  assert.match(again.data.message, /already posted/);
+  const posts = [...s.db.store.keys()].filter(k => k.startsWith(`schoolClasses/${CID}/events/`));
+  assert.equal(posts.length, 1);
+  // a different date is a different post
+  const other = await s.call(yossi, 'create_community_event', { ...ev, date: '2026-12-08' });
+  assert.notEqual(other.data.event_id, first.data.event_id);
+});
