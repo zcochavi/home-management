@@ -11186,7 +11186,9 @@ function openGpPicker(poolId) {
     <div class="gp-search-row">
       <input class="g-input gp-search" id="gpSearch" value="${esc(p.name)}" placeholder="שם המוצר, מותג, גודל — או מספר הברקוד"
         oninput="_gpSearchSoon()" onkeydown="if(event.key==='Enter')_gpSearchNow()">
-      <button class="gp-scan-btn" onclick="el('gpScanIn').click()" aria-label="צילום ברקוד" title="צילום ברקוד">📷</button>
+      <button class="gp-scan-btn" onclick="el('gpScanCam').click()" aria-label="צילום ברקוד" title="צילום ברקוד">📷</button>
+      <button class="gp-scan-btn" onclick="el('gpScanIn').click()" aria-label="ברקוד מתמונה בגלריה" title="ברקוד מתמונה בגלריה">🖼️</button>
+      <input type="file" id="gpScanCam" accept="image/*" capture="environment" style="display:none" onchange="_gpScanPhoto(this)">
       <input type="file" id="gpScanIn" accept="image/*" style="display:none" onchange="_gpScanPhoto(this)">
     </div>
     <div id="gpResults" class="gp-results"><div class="gp-muted gp-center">מחפש…</div></div>
@@ -11269,7 +11271,16 @@ async function _gpSearchNow() {
     const cheapest = comparable.filter(r => r.unit === unit).sort((a, b) => a.unitPrice - b.unitPrice)[0];
     window._gpLastResults = Object.fromEntries(res.map(r => [String(r.code), r]));
     if (d.byCode && !(d.results || []).length) { // a barcode the branch doesn't sell
-      box.innerHTML = `<div class="gp-muted gp-center">הברקוד ${esc(q)} לא נמצא בסניף הזה. נסו לחפש לפי השם.</div>`;
+      const sim = d.similar || [];
+      if (!d.seenAs) { box.innerHTML = `<div class="gp-muted gp-center">הברקוד ${esc(q)} לא נמצא בסניף הזה. נסו לחפש לפי השם.</div>`; return; }
+      window._gpLastResults = Object.fromEntries(sim.map(r => [String(r.code), r]));
+      box.innerHTML = `<div class="gp-barcode-miss">הברקוד הוא של <b>${esc(d.seenAs.name)}</b>${d.seenAs.chainName ? ` (נמכר ב${esc(d.seenAs.chainName)})` : ''} — אבל לא בסניף הזה.${sim.length ? ' מוצרים דומים כאן:' : ' נסו לחפש לפי השם.'}</div>`
+        + sim.map(r => `
+        <button class="gp-opt${String(r.code) === String(cur) ? ' sel' : ''}" onclick="_gpPick(${poolId}, '${esc(String(r.code))}')">
+          <span class="gp-radio"></span>
+          <span class="gp-opt-main"><span class="gp-opt-n">${esc(r.name)}</span><span class="gp-opt-m">${esc(r.maker || '')}</span></span>
+          <span class="gp-opt-p">${_gpMoney(r.price)}<span>${r.weighted ? 'לק"ג' : r.unitPrice && r.unit ? `${_gpMoney(r.unitPrice)} ל${esc(_gpUnit(r.unit))}` : ''}</span></span>
+        </button>`).join('');
       return;
     }
     box.innerHTML = res.length ? res.map(r => `

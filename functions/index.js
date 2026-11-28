@@ -2797,6 +2797,45 @@ async function _gpLoad(chain, storeId) {
   _gpMem.set(key, out);
   return out;
 }
+// A barcode's product name from other branches: the ones in memory, then up to 4 more of the
+// branches kept in Firestore (other chains first) — for "not sold here, it's X; similar here: …"
+async function _gpFindElsewhere(code, exceptKey) {
+  const bare = c => String(c).replace(/^0+/, '');
+  const look = (d, key) => { const o = d.byCode.get(code) || d.byCode.get(bare(code)); return o ? { name: o.name, chain: key.split('__')[0] } : null; };
+  for (const [key, d] of _gpMem) { if (key === exceptKey) continue; const f = look(d, key); if (f) return { ...f, chainName: chainPrices.CHAINS[f.chain]?.name || '' }; }
+  try {
+    const metas = (await db.collection('chainPrices').get()).docs
+      .filter(d => !d.id.endsWith('__stores') && d.id !== exceptKey && !_gpMem.has(d.id) && d.data()?.store?.storeId)
+      .sort((a, b) => (a.id.split('__')[0] === exceptKey.split('__')[0]) - (b.id.split('__')[0] === exceptKey.split('__')[0]) || (b.data().fetchedAt || 0) - (a.data().fetchedAt || 0))
+      .slice(0, 4);
+    for (const m of metas) {
+      const [c, sid] = m.id.split('__');
+      if (!chainPrices.CHAINS[c]) continue;
+      const d = await _gpLoad(c, sid);
+      const f = look(d, m.id);
+      if (f) return { ...f, chainName: chainPrices.CHAINS[f.chain]?.name || '' };
+    }
+  } catch (e) { console.warn('find elsewhere:', e.message); }
+  return null;
+}
+// The words of a product name worth searching by: no sizes, units or punctuation ("גב.צהובה עמק פרוס28% 200" → "צהובה עמק פרוס")
+const _gpNameWords = n => chainPrices.norm(String(n).replace(/[\d%*]+/g, ' ')).split(' ')
+  .filter(w => w.length > 1 && !/^(גרם|גר|ג|מל|ליטר|ל|קג|יח|יחידות|ק)$/.test(w)).slice(0, 4).join(' ');
+// Products like this name in a branch: all its words, then fewer (abbreviations like "גב." match
+// nothing), then each word on its own (longest first) — up to 12, the closest first
+function _gpSimilar(items, name) {
+  const w = _gpNameWords(name).split(' ').filter(Boolean);
+  const tries = [w.join(' ')];
+  for (let i = 0; i < w.length; i++) tries.push(w.filter((_, j) => j !== i).join(' '));
+  const packaging = /^(בקופסא|בקופסה|קופסא|קופסה|ארוז|ארוזה|מארז|בקבוק|בבקבוק|קרטון|בקרטון|שקית|בשקית|מהדרין|חדש)$/;
+  [...w].sort((a, b) => b.length - a.length).filter(x => x.length > 2 && !packaging.test(x)).forEach(x => tries.push(x)); // not "בקופסא" alone
+  const out = new Map();
+  for (const q of [...new Set(tries.filter(Boolean))]) {
+    chainPrices.rankProducts(items, q, 12).forEach(p => { if (out.size < 12 && !out.has(String(p.code))) out.set(String(p.code), p); });
+    if (out.size >= 12) break;
+  }
+  return [...out.values()];
+}
 exports.groceryPricesTlv = onRequestV2({ ...TLV_OPTS, timeoutSeconds: 120, memory: '1GiB', cors: true }, async (req, res) => {
   res.set('Cache-Control', 'no-store');
   try {
@@ -2852,7 +2891,11 @@ exports.groceryPricesTlv = onRequestV2({ ...TLV_OPTS, timeoutSeconds: 120, memor
         const bare = c => String(c).replace(/^0+/, '');
         let hit = data.byCode.get(digits) || data.byCode.get(bare(digits));
         if (!hit) for (const [c, o] of data.byCode) if (bare(c) === bare(digits)) { hit = o; break; }
-        return res.json({ ...head, byCode: true, results: hit ? [hit] : [] });
+        if (hit) return res.json({ ...head, byCode: true, results: [hit] });
+        // Not sold here: what is it (from other branches we have), and what's similar in this branch
+        const seen = await _gpFindElsewhere(digits, chain + '__' + storeId);
+        const similar = seen ? _gpSimilar(data.items, seen.name) : [];
+        return res.json({ ...head, byCode: true, results: [], seenAs: seen || null, similar });
       }
       return res.json({ ...head, results: chainPrices.rankProducts(data.items, q, 25) });
     }
