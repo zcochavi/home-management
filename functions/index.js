@@ -2615,7 +2615,8 @@ const cpGet = async (url, binary) => {
 // A chain's files of one kind (prices | promos | stores), newest first — each portal lists them its
 // own way (see CHAINS in chain-prices-helpers.js). `wanted` filters the parsed file names; storeId
 // narrows the listing where the portal can.
-const CP_TYPE = { prices: 'PriceFull', promos: 'PromoFull', stores: 'Stores' };
+// kind → the file type it lists (updates = the day's partial Price files, published after PriceFull)
+const CP_TYPE = { prices: 'PriceFull', updates: 'Price', promos: 'PromoFull', stores: 'Stores' };
 const cpSorted = files => files.sort((a, b) => (b.ts || 0) - (a.ts || 0));
 const cpParsed = (list, C, wanted) => list
   .filter(l => l.name && !/^null/i.test(l.name) && (!C.chainId || l.name.includes(C.chainId)))
@@ -2634,7 +2635,8 @@ async function cpListFiles(chain, kind, wanted, pages = 40, storeId = 0) {
   }
   if (C.portal === 'bina') {
     const base = `https://${C.prefix}.binaprojects.com`;
-    const body = new URLSearchParams({ WStore: kind === 'prices' && storeId ? String(storeId) : '', WDate: '', WFileType: kind === 'stores' ? '1' : kind === 'prices' ? '4' : '5' });
+    const body = new URLSearchParams({ WStore: (kind === 'prices' || kind === 'updates') && storeId ? String(storeId) : '', WDate: '',
+      WFileType: { stores: '1', updates: '2', prices: '4', promos: '5' }[kind] || '4' });
     const r = await fetch(`${base}/MainIO_Hok.aspx`, { method: 'POST', body, headers: { 'User-Agent': CP_UA, 'Content-Type': 'application/x-www-form-urlencoded' } });
     if (!r.ok) throw new Error(`${C.slug}: listing HTTP ${r.status}`);
     const rows = JSON.parse(await r.text());
@@ -2730,13 +2732,30 @@ async function cpLoadPrices(store, refresh, chain = 'hatzi-hinam') {
   }
   if (!file) throw new Error(`no PriceFull file for branch ${store.storeId}`);
   const parsed = chainPrices.parsePrices(chainPrices.toText(await cpDownload(chainPrices.CHAINS[chain], file)));
+  // The day's update files after it (new products, price changes), oldest first — the full file is
+  // published once a day, so without them a product added since is missing
+  let updated = 0;
+  try {
+    const ups = (await cpListFiles(chain, 'updates', f => f.type === 'Price' && chainPrices.sameStore(f.storeId, store.storeId) && (f.ts || 0) > (file.ts || 0), 40, store.storeId))
+      .slice(0, 24).reverse();
+    const byCode = new Map(parsed.map((i, n) => [String(i.code), n]));
+    for (const u of ups) {
+      try {
+        chainPrices.parsePrices(chainPrices.toText(await cpDownload(chainPrices.CHAINS[chain], u))).forEach(i => {
+          const n = byCode.get(String(i.code));
+          if (n == null) { byCode.set(String(i.code), parsed.length); parsed.push(i); } else parsed[n] = { ...parsed[n], ...i };
+          updated++;
+        });
+      } catch (e) { console.warn('price update', u.name, e.message); }
+    }
+  } catch (e) { console.warn('price updates list', chain, store.storeId, e.message); }
   const items = parsed.map(i => [i.code, i.name, i.maker, i.price, i.unitPrice, i.unit, i.qty, i.unitQty, i.weighted ? 1 : 0]);
   const old = await ref.collection('chunks').get();
   await Promise.all(old.docs.map(d => d.ref.delete()));
   for (let i = 0, n = 0; i < items.length; i += CP_CHUNK, n++) {
     await ref.collection('chunks').doc(String(n)).set({ i: n, json: JSON.stringify(items.slice(i, i + CP_CHUNK)) });
   }
-  const m = { chain, store, file: file.name, fileTime: file.ts || null, fetchedAt: Date.now(), count: items.length };
+  const m = { chain, store, file: file.name, fileTime: file.ts || null, fetchedAt: Date.now(), count: items.length, updated };
   await ref.set(m);
   return { meta: m, items };
 }

@@ -21,11 +21,11 @@ const HATZI_HINAM = { slug: 'hatzi-hinam', chainId: '7290700100008', base: 'http
 const CHAINS = {
   'hatzi-hinam': {
     ...HATZI_HINAM, name: 'חצי חינם', portal: 'listing',
-    listUrl: (kind, page) => `${HATZI_HINAM.base}/Prices?t=${{ prices: 1, promos: 2, stores: 3 }[kind]}&p=${page}`,
+    listUrl: (kind, page) => `${HATZI_HINAM.base}/Prices?t=${{ prices: 1, updates: 1, promos: 2, stores: 3 }[kind]}&p=${page}`,
   },
   shufersal: {
     slug: 'shufersal', chainId: '7290027600007', base: 'https://prices.shufersal.co.il', name: 'שופרסל', portal: 'listing', byStore: true,
-    listUrl: (kind, page, storeId) => `https://prices.shufersal.co.il/FileObject/UpdateCategory?catID=${{ prices: 2, promos: 4, stores: 5 }[kind]}&storeId=${storeId || 0}&page=${page}`,
+    listUrl: (kind, page, storeId) => `https://prices.shufersal.co.il/FileObject/UpdateCategory?catID=${{ prices: 2, updates: 1, promos: 4, stores: 5 }[kind]}&storeId=${storeId || 0}&page=${page}`,
   },
 };
 // The other supermarket chains, by the shared portal they publish on (logins are public — listed on
