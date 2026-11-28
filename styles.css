@@ -2881,3 +2881,8 @@ html[dir="ltr"] .chore-fab-wrap { align-items: flex-end; }
 /* App version at the bottom of the menu */
 .drawer-version { font-size: 11.5px; color: var(--gray-400); text-align: center; padding: 8px 12px 2px; line-height: 1.5; }
 .drawer-version-state.new a { color: var(--primary-600); font-weight: 700; text-decoration: none; }
+.gs-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 11px 0; border: none; border-bottom: 1px solid var(--gray-100); background: none; font-family: inherit; font-size: 14px; color: var(--gray-800); text-align: right; cursor: pointer; }
+.gs-row:last-child { border-bottom: 0; }
+.gs-row span:first-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.gs-row small { font-size: 12px; color: var(--gray-500); font-weight: 400; }
+.gs-row:disabled { opacity: .5; cursor: default; }
