@@ -6028,6 +6028,20 @@ function printClassSchedule(cid) {
   setTimeout(() => { try { win.print(); } catch(e) {} }, 300);
 }
 
+// Community feed order: what's still ahead first, by its due date and time (soonest first) — a
+// post without a date by when it was published — then what has passed (an event today whose time
+// is over included), the most recent first
+function _commPostOrder(a, b) {
+  const now = new Date(), today = _ymd(now), hm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+  const pub = e => { const ms = e.createdAt?.toMillis?.() ?? (typeof e.createdAt === 'number' ? e.createdAt : 0); return ms ? _ymd(new Date(ms)) + ' ' + new Date(ms).toTimeString().slice(0, 5) : ''; };
+  const key = e => e.date ? e.date + ' ' + (e.time || '') : pub(e);
+  const passed = e => !!e.date && (e.date < today || (e.date === today && !!e.time && e.time < hm));
+  const ap = passed(a), bp = passed(b);
+  if (ap !== bp) return ap ? 1 : -1;                 // ahead before passed
+  return ap ? key(b).localeCompare(key(a))           // passed: most recent first
+            : key(a).localeCompare(key(b));          // ahead: soonest first; undated by publish date
+}
+
 function renderCommCard(kid) {
   const cid    = classIdFor(kid.school);
   const cache  = _commCache[cid] || { classmates:[], classmateRoles:{}, events:[], gradeEvents:[], schoolEvents:[], pendingEvents:[], applications:[] };
@@ -6041,11 +6055,7 @@ function renderCommCard(kid) {
     if (!e.date) return postStillShown(e);
     const [ey,em,ed] = e.date.split('-').map(Number);
     return new Date(ey, em-1, ed) >= _cutoff;
-  }).sort((a,b) => {
-    const af = !a.date || a.date >= _today, bf = !b.date || b.date >= _today;
-    if (af !== bf) return af ? -1 : 1;        // upcoming before past
-    return (a.date||'').localeCompare(b.date||'');  // both asc
-  });
+  }).sort(_commPostOrder);
 
   return `<div class="card" id="commCard_${cid}">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
