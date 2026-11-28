@@ -8342,7 +8342,9 @@ function _drawerItem(icon, label, onclick, opts = {}) {
 // The Android app: when it was built (_build.json, written by mobile/scripts/copy-web.mjs) and,
 // from the android-latest release (as the download page), whether a newer APK is out — by commit.
 // The website: the version of the page that's loaded.
-let _appVer = null, _appVerLatest;
+let _appVer = null, _appVerLatest, _appVerLatestAt = 0;
+// Coming back to the app (Android keeps it running for days): check the latest version again
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') _appVerLatestAt = 0; });
 const _fmtVerDate = d => d.toLocaleString(getLang() === 'he' ? 'he-IL' : 'en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 async function _renderAppVersion() {
   const box = el('drawerVersion');
@@ -8358,15 +8360,16 @@ async function _renderAppVersion() {
   const built = new Date(_appVer.builtAt);
   const line = `${isHe ? 'גרסת האפליקציה' : 'App version'} · ${_fmtVerDate(built)}`;
   box.innerHTML = `<div>${line}</div><div class="drawer-version-state">${isHe ? 'בודק עדכונים…' : 'Checking for updates…'}</div>`;
-  if (_appVerLatest === undefined) {
+  if (_appVerLatest === undefined || Date.now() - _appVerLatestAt > 5 * 60e3) { // at most every 5 minutes
+    _appVerLatestAt = Date.now();
     try {
-      const r = await fetch('https://api.github.com/repos/zcochavi/home-management/releases/tags/android-latest', { headers: { Accept: 'application/vnd.github+json' } });
+      const r = await fetch('https://api.github.com/repos/zcochavi/home-management/releases/tags/android-latest', { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
       const rel = r.ok ? await r.json() : null;
       const asset = rel?.assets?.find(a => /\.apk$/i.test(a.name));
       _appVerLatest = rel ? { sha: rel.target_commitish || '', at: asset ? new Date(asset.updated_at) : null } : null;
-    } catch (e) { _appVerLatest = null; }
+    } catch (e) { if (_appVerLatest === undefined) _appVerLatest = null; } // keep the last answer if offline
   }
-  const st = box.querySelector('.drawer-version-state');
+  const st = el('drawerVersion')?.querySelector('.drawer-version-state');
   if (!st) return;
   const L = _appVerLatest;
   if (!L || !L.sha || !_appVer.sha) { st.textContent = ''; return; }
