@@ -11154,7 +11154,7 @@ function _gpTotalHtml() {
     <div class="gp-total-row">
       <div><div class="gp-total-lbl">סה"כ משוער</div>
         <div class="gp-total-big">${_gpError && !priced.length ? '—' : _gpMoney(sum).replace('.00', '')}${loading ? ' <span class="gp-muted" style="font-size:12px">…</span>' : ''}</div></div>
-      <button class="gp-store-chip" onclick="openGpSettings()" title="${_gpWhereQuestion()}">📍 ${esc(cfg.chainName || 'חצי חינם')} · ${esc(cfg.storeLabel || '')}</button>
+      <button class="gp-store-chip" onclick="openGpSettings()" title="${_gpWhereQuestion()}">📍 <b class="gp-nb">${esc(cfg.chainName || 'חצי חינם')}</b> <span class="${String(cfg.storeLabel || '').length <= 26 ? 'gp-nb' : ''}">${esc(cfg.storeLabel || '')}</span></button>
     </div>
     ${sum ? `<div class="gp-meter"><i style="width:${Math.round(cartSum / sum * 100)}%"></i></div>` : ''}
     ${priced.length ? `<div class="gp-cmp-row"><button class="gp-cmp-btn" onclick="openGpCompare()">⚖️ השוואה בין סניפים</button></div>` : ''}
