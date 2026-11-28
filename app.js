@@ -5644,8 +5644,21 @@ async function toggleReaction(scope, scopeId, evId, reactionKey) {
 
 // ── Community event → personal calendar ──
 function _commSkipKey() { return 'familyhub_commcal_skip_' + S.uid + '_' + S.user; }
-function _commSkipGet() { try { return JSON.parse(localStorage.getItem(_commSkipKey()) || '[]'); } catch(e) { return []; } }
-function _commSkipAdd(id) { try { const a = _commSkipGet(); if (!a.includes(id)) { a.push(id); localStorage.setItem(_commSkipKey(), JSON.stringify(a.slice(-300))); } } catch(e) {} }
+// Community posts already put in (or taken out of) this member's calendar — on this device and,
+// so it holds on every device, on the family document (commCalSkip: { [member]: [ids] })
+function _commSkipGet() {
+  let a = [];
+  try { a = JSON.parse(localStorage.getItem(_commSkipKey()) || '[]'); } catch(e) {}
+  const shared = familyData?.commCalSkip?.[S.user];
+  return Array.isArray(shared) ? [...new Set([...a, ...shared])] : a;
+}
+function _commSkipAdd(id) {
+  try { const a = _commSkipGet(); if (!a.includes(id)) { a.push(id); localStorage.setItem(_commSkipKey(), JSON.stringify(a.slice(-300))); } } catch(e) {}
+  if (!S.uid || !fbDb || !S.user || familyData?.commCalSkip?.[S.user]?.includes(id)) return;
+  if (familyData) familyData.commCalSkip = { ...(familyData.commCalSkip || {}), [S.user]: [...(familyData.commCalSkip?.[S.user] || []), id] };
+  fbDb.collection('families').doc(S.uid).update({ ['commCalSkip.' + S.user]: firebase.firestore.FieldValue.arrayUnion(id) })
+    .catch(e => console.warn('commCalSkip:', e.code || e));
+}
 
 function _commCalEventFields(ev) {
   const f = { title: ev.title, date: ev.date, time: ev.time || '', person: [S.user], commEvId: ev.id };
@@ -5659,6 +5672,9 @@ function _commCalEventFields(ev) {
 function _addCommEventToCalendar(ev) {
   if (!ev?.date || !Array.isArray(S.events)) return false;
   if (S.events.some(e => e.commEvId === ev.id && eventPersons(e).includes(S.user))) return false;
+  // the same post posted again (another copy, another id): one calendar entry is enough
+  const same = e => e.commEvId && e.date === ev.date && String(e.title || '').trim() === String(ev.title || '').trim() && eventPersons(e).includes(S.user);
+  if (S.events.some(same)) return false;
   S.events.push({ id: Date.now() + Math.floor(Math.random() * 1000), ..._commCalEventFields(ev) });
   return true;
 }
@@ -5670,16 +5686,29 @@ function _removeCommEventFromCalendar(evId) {
 }
 
 // Events whose creator turned off אישורי הגעה have no button, so they go straight into the calendar
+// Calendar entries that came from community posts, more than once (same title, date, time and
+// people): keep the first
+function _dedupeCommCalendar() {
+  const seen = new Set(), n = S.events.length;
+  S.events = S.events.filter(e => {
+    if (!e.commEvId) return true;
+    const k = [String(e.title || '').trim(), e.date, e.time || '', [...eventPersons(e)].sort().join(',')].join('|');
+    if (seen.has(k)) return false;
+    seen.add(k); return true;
+  });
+  return S.events.length !== n;
+}
 function syncCommAutoEvents() {
   if (!S.uid || !S.user || !familyData || !Array.isArray(S.events) || isKid()) return;
   const skip = _commSkipGet();
-  let changed = false;
+  let changed = _dedupeCommCalendar();
   const all = Object.values(_commCache).flatMap(c => [...(c.events||[]),...(c.gradeEvents||[]),...(c.schoolEvents||[])]);
   const seen = new Set();
   all.forEach(ev => {
     if (seen.has(ev.id)) return; seen.add(ev.id);
     if (ev.rsvp !== false || !ev.date || !isEventUpcoming(ev.date) || skip.includes(ev.id)) return;
-    if (_addCommEventToCalendar(ev)) { changed = true; _commSkipAdd(ev.id); }
+    if (_addCommEventToCalendar(ev)) changed = true;
+    _commSkipAdd(ev.id); // added, or already there (this copy or another): handled — a later delete holds
   });
   if (changed) { save(); renderCalendar(); renderHomeUpcoming(); }
 }
