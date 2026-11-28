@@ -15344,26 +15344,76 @@ function _tutDefs() {
         },
         {
           sel: '#poolAddWrap',
+          before: () => switchGrocerySection('pool'),
           title: 'הוספת מוצר למאגר',
           text: 'לחצו ➕ הוסף פריט להוספת מוצר חדש.\nניתן לבחור קטגוריה וסוג יחידה — יחידות (×) או משקל (ק"ג).',
         },
         {
           sel: '#grocerySec-pool .card',
+          before: () => switchGrocerySection('pool'),
           title: 'שליחה לרשימת הקניות',
           text: 'לחיצה על מוצר מוסיפה אותו לרשימה הפעילה — לחיצה חוזרת מסירה אותו.\nשינוי הכמות כאן מעדכן אוטומטית את הכמות המבוקשת ברשימה.',
         },
         {
           sel: '#grocerySec-pool .card',
+          before: () => switchGrocerySection('pool'),
           title: 'עריכה ומחיקה',
           text: mob
-            ? 'החליקו מוצר שמאלה לחשיפת כפתורי עריכה ומחיקה.'
-            : 'לחצו ⋮ ליד מוצר לתפריט עריכה ומחיקה.\nניתן גם להחליק שמאלה.',
+            ? 'החליקו מוצר שמאלה לחשיפת כפתורי עריכה ומחיקה.' + (_gpOn() ? '\nבעריכה אפשר גם לבחור את המוצר בסניף ואת משקל היחידה.' : '')
+            : 'לחצו ⋮ ליד מוצר לתפריט עריכה ומחיקה.\nניתן גם להחליק שמאלה.' + (_gpOn() ? '\nבעריכה אפשר גם לבחור את המוצר בסניף ואת משקל היחידה.' : ''),
+        },
+        {
+          sel: '.gfill-btn',
+          title: '✨ מלא לי את הרשימה',
+          text: 'לחיצה אחת ממלאת את הרשימה במה שכנראה צריך הפעם — לפי כל כמה זמן אתם קונים כל מוצר, עונות השנה ומה שלא נקנה בפעם הקודמת.\nכל פריט שנוסף מסומן ב-✨, ואפשר לבטל מיד.',
+          before: () => switchGrocerySection('shopping'),
+          when: () => !!_smartFillBtnHtml(),
+        },
+        {
+          sel: '.gsugg-card',
+          title: '💡 אולי שכחתם?',
+          text: 'מוצרים שבדרך כלל כבר הייתם קונים בשלב הזה, ומה שלא הובא בקנייה הקודמת — להוספה בלחיצה, או ✕ לדלג הפעם.',
+          before: () => switchGrocerySection('shopping'),
+        },
+        {
+          sel: '.gp-invite',
+          title: '💰 מחירים ברשימה',
+          text: 'בוחרים רשת וסניף, ורואים ליד כל פריט כמה הוא עולה וכמה תעלה כל הקנייה.',
+          before: () => switchGrocerySection('shopping'),
+          when: () => _gpFeature() && !_gpOn(),
+        },
+        {
+          sel: '.gp-total-card',
+          title: '💰 סה״כ משוער',
+          text: 'כמה תעלה הקנייה בסניף שלכם, וכמה כבר בעגלה.\nליד כל פריט — המחיר שלו (~ = לפי משקל). לחיצה על שם המוצר פותחת בחירת מוצר: חיפוש לפי שם, מספר ברקוד או צילום 📷.\n⚙️ — רשת, סניף והגדרות המחירים.',
+          before: () => switchGrocerySection('shopping'),
+          when: () => _gpOn(),
+        },
+        {
+          sel: '.gp-cmp-btn',
+          title: '⚖️ השוואה בין סניפים',
+          text: 'כמה הייתה עולה אותה רשימה בסניפים אחרים — כל הסניפים בעיר, או רק הסניפים הקבועים שלכם (בוחרים בהגדרות).\nלחיצה על סניף מראה את המחיר של כל פריט שם, ואפשר לעבור אליו.',
+          before: () => switchGrocerySection('shopping'),
+          when: () => _gpOn(),
         },
         {
           sel: '#grocerySec-shopping .card',
           title: 'בזמן הקניה',
-          text: 'ליד שם כל מוצר מוצגת הכמות המבוקשת.\nניתן לשנות את הכמות שהבאתם בפועל — אם פחות מהמבוקש, הצבע ישתנה לכתום.\nבסיום לחצו ✓ סיימתי לקנות: הקניה תישמר בהיסטוריה וההורים האחרים יקבלו התראה על פריטים שלא הובאו.',
+          text: () => 'ליד שם כל מוצר מוצגת הכמות המבוקשת.\nניתן לשנות את הכמות שהבאתם בפועל — אם פחות מהמבוקש, הצבע ישתנה לכתום.\nבסיום לחצו ✓ סיימתי לקנות: הקניה תישמר בהיסטוריה וההורים האחרים יקבלו התראה על פריטים שלא הובאו.'
+            + (_gpOn() ? '\nעם מחירים — נשאל גם כמה יצא בקופה, כדי שההוצאות בסטטיסטיקה יהיו מדויקות.' : ''),
           before: () => switchGrocerySection('shopping'),
+        },
+        {
+          sel: '#grocerySec-history .hist-stats-btn',
+          title: '📊 סטטיסטיקה',
+          text: () => 'בלשונית ההיסטוריה: כל כמה זמן קונים כל מוצר, באיזו כמות ובאיזו עונה — ולחיצה על מוצר מראה את כל הפרטים שלו.'
+            + (_gpOn() ? '\nעם מחירים — גם כמה הוצאתם בכל חודש, על מה הולך הכי הרבה כסף, ואיך המחיר של כל מוצר השתנה.' : ''),
+          before: () => switchGrocerySection('history'),
+        },
+        {
+          sel: '#tabSettingsBtn',
+          title: '⚙️ הגדרות סופרמרקט',
+          text: () => 'קטגוריות המוצרים' + (_gpFeature() ? ', וגם המחירים: רשת, סניף והסניפים להשוואה.' : '.'),
         },
       ],
       onEnd: () => switchGrocerySection('pool'),
@@ -15408,7 +15458,7 @@ function startTutorial(tab) {
   const def = _tutDefs()[tab];
   if (!def?.steps?.length) return;
   _tutTabKey = tab;
-  _tutSteps  = def.steps;
+  _tutSteps  = def.steps.filter(st => { try { return !st.when || st.when(); } catch (e) { return false; } });
   _tutIdx    = 0;
   _tutShowStep(0);
 }
@@ -15443,7 +15493,7 @@ function _tutShowStep(idx) {
     }
 
     const titleEl = el('tutTitle'); if (titleEl) titleEl.textContent = step.title;
-    const textEl  = el('tutText');  if (textEl)  textEl.textContent  = step.text;
+    const textEl  = el('tutText');  if (textEl)  textEl.textContent  = typeof step.text === 'function' ? step.text() : step.text;
     const nextBtn = el('tutNextBtn'); if (nextBtn) nextBtn.textContent = idx === _tutSteps.length - 1 ? 'סיום ✓' : 'הבא ›';
     const dotsEl  = el('tutDots');
     if (dotsEl) dotsEl.innerHTML = _tutSteps.map((_, i) =>
