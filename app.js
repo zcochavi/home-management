@@ -11102,7 +11102,9 @@ const _gpClubs = () => _gpCfg()?.clubs || [];
 function _gpPromoCost(deal, price, qty) {
   const [, minQty, dprice, rate, weighted] = deal;
   const regular = price * qty;
-  if (!(dprice > 0) && rate >= 100) return { total: regular, applied: false, short: 0 }; // a gift coupon
+  // Some chains (Keshet Teamim, Bina's portal) give the rate in hundredths of a percent: 2000 is 20%
+  const pct = Math.min(100, rate > 100 ? rate / 100 : rate);
+  if (!(dprice > 0) && pct >= 100 && !(minQty > 1)) return { total: regular, applied: false, short: 0 }; // "X free" (a gift coupon): no price change
   if (dprice > 0 && (weighted || minQty < 1)) return { total: dprice * qty, applied: dprice < price, short: 0 };
   if (dprice > 0) {
     const n = Math.max(1, Math.round(minQty));
@@ -11110,10 +11112,13 @@ function _gpPromoCost(deal, price, qty) {
     const groups = Math.floor(qty / n), total = groups * dprice + (qty - groups * n) * price;
     return { total, applied: total < regular - 0.001, short: 0 };
   }
-  if (rate > 0) {
+  if (pct > 0) {
     const n = Math.max(1, Math.round(minQty || 1));
     if (qty < n) return { total: regular, applied: false, short: Math.ceil(n - qty) };
-    return { total: regular * (1 - rate / 100), applied: true, short: 0 };
+    // MinQty 1: that much off every unit. More ("3+1" is MinQty 4 at 100%, "the second at half price" is
+    // MinQty 2 at 50%): that much off one unit in every n
+    if (n === 1) return { total: regular * (1 - pct / 100), applied: true, short: 0 };
+    return { total: regular - Math.floor(qty / n) * price * pct / 100, applied: true, short: 0 };
   }
   return { total: regular, applied: false, short: 0 };
 }
@@ -11125,6 +11130,7 @@ function _gpBestDeal(pr, qty, chain) {
     if (!p.deal || /קופון|שובר/.test(p.desc || '')) return;
     const ok = !p.club || _gpClubs().includes(chain);
     const c = _gpPromoCost(p.deal, pr.price, qty);
+    if (!(c.total >= 0) || c.total > pr.price * qty + 0.001) return; // a deal we misread: never a negative or higher price
     const info = { desc: p.desc, end: p.end, club: p.club, clubOk: ok, applied: c.applied, short: c.short, total: c.total };
     if (!ok) { if (c.applied && (!clubOnly || c.total < clubOnly.total)) clubOnly = info; return; }
     if (c.applied) { if (!best || c.total < best.total) best = info; }
