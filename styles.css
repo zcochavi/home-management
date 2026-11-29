@@ -2898,3 +2898,8 @@ html[dir="ltr"] .chore-fab-wrap { align-items: flex-end; }
 .gp-store-chip { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-align: right; line-height: 1.35; border-radius: 12px; padding: 6px 10px; max-width: 62%; }
 .gp-nb { white-space: nowrap; }
 .gp-store-chip b { color: var(--gray-800); }
+/* Row controls (price, quantity, unit, cart) start at the left edge, just under the × — the
+   item's name gets the room */
+.slist-item { padding-left: 6px; gap: 6px; }
+.slist-item > .gp-price, .slist-item > .qty-input, .slist-item > .qty-unit-label, .slist-item > .cart-btn { margin-top: 18px; }
+.slist-item > .gp-price { min-width: 0; }
