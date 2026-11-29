@@ -2835,15 +2835,16 @@ async function cpLoadPromos(store, chain) {
   return promos;
 }
 // The promotions running now for a barcode, as the app uses them
-function _gpPromosFor(data, code) {
+function _gpPromosFor(data, code, price) {
   const idx = data.promoByCode?.get(String(code));
   if (!idx) return undefined;
   const now = Date.now();
   const list = idx.map(i => data.promos[i]).filter(p => (!p[2] || p[2] <= now) && (!p[3] || p[3] >= now))
-    .map(p => ({ id: p[0], desc: p[1], end: p[3], club: !!p[4], minAmt: p[5] || 0, deal: p[6].find(it => it[0] === String(code)) }));
+    .map(p => ({ id: p[0], desc: p[1], end: p[3], club: !!p[4], minAmt: p[5] || 0, deal: p[6].find(it => it[0] === String(code)) }))
+    .filter(p => chainPrices.promoUseful(p.desc, p.deal, price));
   return list.length ? list : undefined;
 }
-const _gpWithPromos = (data, o) => { if (!o) return o; const pr = _gpPromosFor(data, o.code); return pr ? { ...o, promos: pr } : o; };
+const _gpWithPromos = (data, o) => { if (!o) return o; const pr = _gpPromosFor(data, o.code, o.price); return pr ? { ...o, promos: pr } : o; };
 const _gpObj = a => ({ code: a[0], name: a[1], maker: a[2], price: a[3], unitPrice: a[4], unit: a[5], qty: a[6], unitQty: a[7], weighted: !!a[8] });
 async function _gpLoad(chain, storeId) {
   const key = chain + '__' + storeId, hit = _gpMem.get(key);
