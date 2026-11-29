@@ -176,4 +176,19 @@ test('promotions: both layouts from real files (Rami Levy / Shufersal grouped, G
   assert.strictEqual(Math.round(cp.promoCost(rl[0].items[0], 14.9, 1.5).total * 100) / 100, 11.85); // per kilo
   assert.deepStrictEqual(cp.promoCost(['x', 1, 0, 50, 0], 10, 2), { total: 10, applied: true, short: 0 }); // 50% off
   assert.deepStrictEqual(cp.promoCost(sh[0].items[0], 10, 2), { total: 20, applied: false, short: 0 }); // a gift: no change
+  // Deals seen live: a gift coupon (price 0, 100% off) is not a free item
+  assert.deepStrictEqual(cp.promoCost(['x', 1, 0, 100, 0], 9.8, 1), { total: 9.8, applied: false, short: 0 });
+  // Keshet Teamim (Bina portal): rates in hundredths of a percent; "3+1" is MinQty 4 at 100%
+  assert.deepStrictEqual(cp.promoCost(['x', 1, 0, 2000, 0], 29.9, 1).total, 23.92);
+  assert.deepStrictEqual(cp.promoCost(['x', 4, 0, 10000, 0], 6.5, 4), { total: 19.5, applied: true, short: 0 });
+  assert.deepStrictEqual(cp.promoCost(['x', 4, 0, 10000, 0], 6.5, 3), { total: 19.5, applied: false, short: 1 });
+  assert.strictEqual(cp.promoCost(['x', 2, 0, 50, 0], 10, 3).total, 25); // the second at half price
+  assert.strictEqual(cp.promoUseful('3+1', ['x', 4, 0, 10000, 0], 6.5), true);
+  // Only deals that lower the price are shown
+  assert.strictEqual(cp.promoUseful("פסטה פרפקטו 2 יח' ב 12", ['x', 2, 12, 0, 0], 8), true);
+  assert.strictEqual(cp.promoUseful('חטיפי אסם 40-80 גרם 6ב24', ['x', 6, 24, 16.67, 0], 4.8), true); // 6 × 4.80 = 28.80
+  assert.strictEqual(cp.promoUseful('20ש - קופון ח"ע אסם', ['x', 1, 4.9, 0, 0], 4.9), false); // needs a coupon
+  assert.strictEqual(cp.promoUseful('קנה ב-100 קבל מתנה', ['x', 1, 4.9, 0, 0], 4.9), false); // spend X: same price
+  assert.strictEqual(cp.promoUseful('מבצע', ['x', 2, 20, 0, 0], 9), false); // 2 for 20 at 9 each is no deal
+  assert.strictEqual(cp.promoUseful('עגבניות 5.90 לק"ג', ['x', 1, 5.9, 0, 1], 8.9), true); // per kilo
 });
