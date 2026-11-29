@@ -2903,3 +2903,5 @@ html[dir="ltr"] .chore-fab-wrap { align-items: flex-end; }
 .slist-item { padding-left: 6px; gap: 6px; }
 .slist-item > .gp-price, .slist-item > .qty-input, .slist-item > .qty-unit-label, .slist-item > .cart-btn { margin-top: 18px; }
 .slist-item > .gp-price { min-width: 0; }
+/* The linked product under the item's name: up to two lines (the row is already this tall) */
+.slist-item .gp-prod { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.3; font-size: 11px; }
