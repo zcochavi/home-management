@@ -345,6 +345,7 @@ function parsePromos(xml) {
 function promoCost(promo, price, qty) {
   const [, minQty, dprice, rate, weighted] = promo;
   const regular = price * qty;
+  if (!(dprice > 0) && rate >= 100) return { total: regular, applied: false, short: 0 }; // "X free" (a gift coupon): no price change
   if (dprice > 0 && (weighted || minQty < 1)) return { total: dprice * qty, applied: dprice < price, short: 0 };       // per kilo
   if (dprice > 0) {
     const n = Math.max(1, Math.round(minQty));
@@ -360,4 +361,12 @@ function promoCost(promo, price, qty) {
   return { total: regular, applied: false, short: 0 }; // a gift / spend-threshold promotion: no price change
 }
 
-module.exports = { parsePromos, promoCost, sizeTokens, sameCity, notAShop, matchItem, CHAINS, CERBERUS, carrefourFiles, cerberusCsrf, CITY_NAMES, cityName, storeLabel, rankProducts, HATZI_HINAM, listingLinks, parseFilename, sameStore, toText, parseStores, parsePrices, findStore, searchProducts, norm };
+// Worth showing: a deal that really lowers the price when you buy its quantity. Coupon deals (they need a
+// coupon), gifts and spend-X deals don't change what the item costs, so they're left out
+function promoUseful(desc, deal, price) {
+  if (!deal || /קופון|שובר/.test(desc || '')) return false;
+  const n = deal[4] || deal[1] < 1 ? 1 : Math.max(1, Math.round(deal[1] || 1));
+  return promoCost(deal, price, n).applied;
+}
+
+module.exports = { parsePromos, promoCost, promoUseful, sizeTokens, sameCity, notAShop, matchItem, CHAINS, CERBERUS, carrefourFiles, cerberusCsrf, CITY_NAMES, cityName, storeLabel, rankProducts, HATZI_HINAM, listingLinks, parseFilename, sameStore, toText, parseStores, parsePrices, findStore, searchProducts, norm };

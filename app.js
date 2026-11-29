@@ -11102,6 +11102,7 @@ const _gpClubs = () => _gpCfg()?.clubs || [];
 function _gpPromoCost(deal, price, qty) {
   const [, minQty, dprice, rate, weighted] = deal;
   const regular = price * qty;
+  if (!(dprice > 0) && rate >= 100) return { total: regular, applied: false, short: 0 }; // a gift coupon
   if (dprice > 0 && (weighted || minQty < 1)) return { total: dprice * qty, applied: dprice < price, short: 0 };
   if (dprice > 0) {
     const n = Math.max(1, Math.round(minQty));
@@ -11121,7 +11122,7 @@ function _gpBestDeal(pr, qty, chain) {
   const regular = pr.price * qty;
   let best = null, pending = null, clubOnly = null;
   (pr.promos || []).forEach(p => {
-    if (!p.deal) return;
+    if (!p.deal || /קופון|שובר/.test(p.desc || '')) return;
     const ok = !p.club || _gpClubs().includes(chain);
     const c = _gpPromoCost(p.deal, pr.price, qty);
     const info = { desc: p.desc, end: p.end, club: p.club, clubOk: ok, applied: c.applied, short: c.short, total: c.total };
