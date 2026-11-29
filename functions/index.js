@@ -2616,7 +2616,7 @@ const cpGet = async (url, binary) => {
 // own way (see CHAINS in chain-prices-helpers.js). `wanted` filters the parsed file names; storeId
 // narrows the listing where the portal can.
 // kind → the file type it lists (updates = the day's partial Price files, published after PriceFull)
-const CP_TYPE = { prices: 'PriceFull', updates: 'Price', promos: 'PromoFull', stores: 'Stores' };
+const CP_TYPE = { prices: 'PriceFull', updates: 'Price', promos: 'PromoFull', promoUpdates: 'Promo', stores: 'Stores' };
 const cpSorted = files => files.sort((a, b) => (b.ts || 0) - (a.ts || 0));
 const cpParsed = (list, C, wanted) => list
   .filter(l => l.name && !/^null/i.test(l.name) && (!C.chainId || l.name.includes(C.chainId)))
@@ -2635,8 +2635,8 @@ async function cpListFiles(chain, kind, wanted, pages = 40, storeId = 0) {
   }
   if (C.portal === 'bina') {
     const base = `https://${C.prefix}.binaprojects.com`;
-    const body = new URLSearchParams({ WStore: (kind === 'prices' || kind === 'updates') && storeId ? String(storeId) : '', WDate: '',
-      WFileType: { stores: '1', updates: '2', prices: '4', promos: '5' }[kind] || '4' });
+    const body = new URLSearchParams({ WStore: kind !== 'stores' && storeId ? String(storeId) : '', WDate: '',
+      WFileType: { stores: '1', updates: '2', promoUpdates: '3', prices: '4', promos: '5' }[kind] || '4' });
     const r = await fetch(`${base}/MainIO_Hok.aspx`, { method: 'POST', body, headers: { 'User-Agent': CP_UA, 'Content-Type': 'application/x-www-form-urlencoded' } });
     if (!r.ok) throw new Error(`${C.slug}: listing HTTP ${r.status}`);
     const rows = JSON.parse(await r.text());
@@ -2802,7 +2802,48 @@ exports.chainPricesTlv = onRequestV2({ ...TLV_OPTS, timeoutSeconds: 300, memory:
 //   GET  ?op=search&store=<id>&q=<words>    → products for a list item, best match first
 //   POST ?op=prices&store=<id>, body {codes} → the price of each barcode in the branch
 // The app sends POST bodies as text/plain, so the browser makes no preflight request.
-const _gpMem = new Map(); // chain__storeId → { at, meta, items, byCode } — per instance, 10 minutes
+const _gpMem = new Map(); // chain__storeId → { at, meta, items, byCode, promos, promoByCode } — per instance, 10 minutes
+
+// A branch's promotions: its PromoFull file and the day's Promo updates after it, kept in
+// Firestore (chainPrices/<chain>__<store>__promos, chunks by size) and fetched again after 6 hours.
+// Kept: what hasn't ended. Each: [id, desc, start, end, club, minAmt, items: [[code, minQty, price, rate, weighted]]]
+async function cpLoadPromos(store, chain) {
+  const ref = db.collection('chainPrices').doc(chain + '__' + store.storeId + '__promos');
+  const meta = (await ref.get()).data();
+  if (meta && Date.now() - meta.fetchedAt < CP_FRESH_MS) {
+    const chunks = await ref.collection('chunks').orderBy('i').get();
+    return chunks.docs.flatMap(c => JSON.parse(c.data().json));
+  }
+  const C = chainPrices.CHAINS[chain];
+  const mine = f => chainPrices.sameStore(f.storeId, store.storeId);
+  const [file] = await cpListFiles(chain, 'promos', f => f.type === 'PromoFull' && mine(f), 40, store.storeId);
+  const byId = new Map();
+  const take = list => list.forEach(p => { if (!p.end || p.end > Date.now() - 864e5) byId.set(p.id || p.desc, [p.id, p.desc, p.start, p.end, p.club ? 1 : 0, p.minAmt, p.items.slice(0, 3000)]); });
+  if (file) take(chainPrices.parsePromos(chainPrices.toText(await cpDownload(C, file))));
+  try {
+    const ups = (await cpListFiles(chain, 'promoUpdates', f => f.type === 'Promo' && mine(f) && (f.ts || 0) > ((file && file.ts) || 0), 40, store.storeId)).slice(0, 24).reverse();
+    for (const u of ups) { try { take(chainPrices.parsePromos(chainPrices.toText(await cpDownload(C, u)))); } catch (e) { console.warn('promo update', u.name, e.message); } }
+  } catch (e) { console.warn('promo updates list', chain, store.storeId, e.message); }
+  const promos = [...byId.values()];
+  const old = await ref.collection('chunks').get();
+  await Promise.all(old.docs.map(d => d.ref.delete()));
+  let chunk = [], size = 0, n = 0;
+  const flush = async () => { if (chunk.length) { await ref.collection('chunks').doc(String(n)).set({ i: n, json: JSON.stringify(chunk) }); n++; chunk = []; size = 0; } };
+  for (const p of promos) { const len = JSON.stringify(p).length; if (size + len > 700000) await flush(); chunk.push(p); size += len; }
+  await flush();
+  await ref.set({ chain, storeId: store.storeId, file: file ? file.name : null, fetchedAt: Date.now(), count: promos.length });
+  return promos;
+}
+// The promotions running now for a barcode, as the app uses them
+function _gpPromosFor(data, code) {
+  const idx = data.promoByCode?.get(String(code));
+  if (!idx) return undefined;
+  const now = Date.now();
+  const list = idx.map(i => data.promos[i]).filter(p => (!p[2] || p[2] <= now) && (!p[3] || p[3] >= now))
+    .map(p => ({ id: p[0], desc: p[1], end: p[3], club: !!p[4], minAmt: p[5] || 0, deal: p[6].find(it => it[0] === String(code)) }));
+  return list.length ? list : undefined;
+}
+const _gpWithPromos = (data, o) => { if (!o) return o; const pr = _gpPromosFor(data, o.code); return pr ? { ...o, promos: pr } : o; };
 const _gpObj = a => ({ code: a[0], name: a[1], maker: a[2], price: a[3], unitPrice: a[4], unit: a[5], qty: a[6], unitQty: a[7], weighted: !!a[8] });
 async function _gpLoad(chain, storeId) {
   const key = chain + '__' + storeId, hit = _gpMem.get(key);
@@ -2811,7 +2852,11 @@ async function _gpLoad(chain, storeId) {
   if (!store) throw Object.assign(new Error('unknown branch'), { status: 404 });
   const { meta, items } = await cpLoadPrices(store, false, chain);
   const objs = items.map(_gpObj);
-  const out = { at: Date.now(), meta, items: objs, byCode: new Map(objs.map(o => [String(o.code), o])) };
+  let promos = [];
+  try { promos = await cpLoadPromos(store, chain); } catch (e) { console.warn('promos', chain, storeId, e.message); }
+  const promoByCode = new Map();
+  promos.forEach((p, i) => (p[6] || []).forEach(it => { const c = String(it[0]); (promoByCode.get(c) || promoByCode.set(c, []).get(c)).push(i); }));
+  const out = { at: Date.now(), meta, items: objs, byCode: new Map(objs.map(o => [String(o.code), o])), promos, promoByCode };
   for (const k of _gpMem.keys()) if (Date.now() - _gpMem.get(k).at > 30 * 60e3) _gpMem.delete(k); // keep memory small
   _gpMem.set(key, out);
   return out;
@@ -2965,7 +3010,7 @@ exports.groceryPricesTlv = onRequestV2({ ...TLV_OPTS, timeoutSeconds: 300, memor
       if (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) { body = {}; } }
       if (Buffer.isBuffer(body)) { try { body = JSON.parse(body.toString('utf8')); } catch (e) { body = {}; } }
       const list = (body?.items || []).slice(0, 150);
-      return res.json({ ...head, matches: list.map(it => { const m = chainPrices.matchItem(data.byCode, data.items, it); return m ? { ...m.p, how: m.how } : null; }) });
+      return res.json({ ...head, matches: list.map(it => { const m = chainPrices.matchItem(data.byCode, data.items, it); return m ? _gpWithPromos(data, { ...m.p, how: m.how }) : null; }) });
     }
     if (op === 'prices') {
       let body = req.body;
@@ -2973,7 +3018,7 @@ exports.groceryPricesTlv = onRequestV2({ ...TLV_OPTS, timeoutSeconds: 300, memor
       if (Buffer.isBuffer(body)) { try { body = JSON.parse(body.toString('utf8')); } catch (e) { body = {}; } }
       const codes = [...new Set((body?.codes || String(req.query.codes || '').split(',')).map(String).filter(Boolean))].slice(0, 600);
       const prices = {};
-      codes.forEach(c => { const o = data.byCode.get(c); if (o) prices[c] = o; });
+      codes.forEach(c => { const o = data.byCode.get(c); if (o) prices[c] = _gpWithPromos(data, o); });
       return res.json({ ...head, prices });
     }
     res.status(400).json({ error: 'unknown op' });
