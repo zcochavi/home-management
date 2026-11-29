@@ -11139,7 +11139,7 @@ function _gpLine(item) {
   const code = _gpBarcode(pool);
   if (!code) return { state: 'unlinked', pool };
   let pr = _gpPrices[code];
-  if (!pr && _gpEst[code]) { const e = _gpEst[code]; pr = { code, name: e.name, price: e.avg, weighted: e.weighted, estimated: true, n: e.n, min: e.min, max: e.max, source: e.source }; }
+  if (!pr && _gpEst[code]) { const e = _gpEst[code]; pr = { code, name: _gpProductName(pool) || e.name, price: e.avg, weighted: e.weighted, estimated: true, n: e.n, min: e.min, max: e.max, source: e.source }; }
   if (!pr) return { state: _gpLoading || !_gpAsked.has(code) || (!_gpLocalCode(code) && (_gpEstLoading || !_gpEstAsked.has(code))) ? 'loading' : 'missing', pool, code };
   const qty = Number(item.qty ?? 1) || 1;
   const last = _gpLastPrice(pool);
@@ -11296,11 +11296,13 @@ async function _gpScanPhoto(input) {
   const file = input.files && input.files[0];
   input.value = '';
   if (!file) return;
-  const box = el('gpResults');
+  const box = el('gpAddCode') ? el('gpAddInfo') : el('gpResults');
   if (box) box.innerHTML = '<div class="gp-muted gp-center">קורא את הברקוד…</div>';
   let code = null;
   try { code = await _readBarcode(file); } catch (e) { console.warn('barcode:', e); }
   if (!code) { if (box) box.innerHTML = '<div class="gp-muted gp-center">לא הצלחנו לקרוא ברקוד בתמונה. צלמו מקרוב, עם הקווים לרוחב ובאור טוב — או הקלידו את המספר.</div>'; return; }
+  const a = el('gpAddCode');
+  if (a) { a.value = code; _gpAddLookup(); return; }
   const s = el('gpSearch');
   if (s) { s.value = code; _gpSearchNow(); }
 }
@@ -11355,7 +11357,7 @@ async function _gpSearchNow() {
     window._gpLastResults = Object.fromEntries(res.map(r => [String(r.code), r]));
     if (d.byCode && !(d.results || []).length) { // a barcode the branch doesn't sell
       const sim = d.similar || [];
-      if (!d.seenAs) { box.innerHTML = `<div class="gp-muted gp-center">הברקוד ${esc(q)} לא נמצא בסניף הזה. נסו לחפש לפי השם.</div>`; return; }
+      if (!d.seenAs) { box.innerHTML = `<div class="gp-muted gp-center">הברקוד ${esc(q)} לא נמצא בסניף הזה. נסו לחפש לפי השם.</div>${_gpAddBtn(q.replace(/\D/g, ''))}`; return; }
       window._gpLastResults = Object.fromEntries(sim.map(r => [String(r.code), r]));
       box.innerHTML = `<div class="gp-barcode-miss">הברקוד הוא של <b>${esc(d.seenAs.name)}</b>${d.seenAs.chainName ? ` (נמכר ב${esc(d.seenAs.chainName)})` : ''} — אבל לא בסניף הזה.</div>
         <button class="gp-opt gp-opt-elsewhere" onclick="_gpPickElsewhere(${poolId}, '${esc(q.replace(/\D/g, ''))}', this.dataset.name)" data-name="${esc(d.seenAs.name)}">
@@ -11377,8 +11379,8 @@ async function _gpSearchNow() {
         <span class="gp-opt-main"><span class="gp-opt-n">${esc(r.name)}${cheapest && r === cheapest && res.length > 1 ? ' <span class="gp-tag">הכי זול</span>' : ''}</span>
           <span class="gp-opt-m">${esc(r.maker || '')}</span></span>
         <span class="gp-opt-p">${r.price != null ? _gpMoney(r.price) : ''}<span>${r.weighted ? 'לק"ג' : r.unitPrice && r.unit ? `${_gpMoney(r.unitPrice)} ל${esc(_gpUnit(r.unit))}` : ''}</span></span>
-      </button>${linked && r === linked ? `<div class="gp-sheet-sec gp-other">${res.length > 1 ? 'מוצרים אחרים' : 'לא נמצאו מוצרים אחרים בשם הזה — חפשו מילה אחרת כדי להחליף'}</div>` : ''}`).join('')
-      : `<div class="gp-muted gp-center">לא נמצאו מוצרים. נסו מילה אחרת.</div>`;
+      </button>${linked && r === linked ? `<div class="gp-sheet-sec gp-other">${res.length > 1 ? 'מוצרים אחרים' : 'לא נמצאו מוצרים אחרים בשם הזה — חפשו מילה אחרת כדי להחליף'}</div>` : ''}`).join('') + _gpAddBtn()
+      : `<div class="gp-muted gp-center">לא נמצאו מוצרים. נסו מילה אחרת.</div>${_gpAddBtn()}`;
   } catch (e) {
     if (seq === _gpSearchSeq) box.innerHTML = `<div class="gp-muted gp-center">החיפוש לא הצליח. נסו שוב.</div>`;
   }
@@ -11388,6 +11390,64 @@ function _gpEstInfo(code) {
   if (!e) return;
   const where = e.source === 'chosen' ? 'הסניפים שבחרתם להשוואה' : 'הסניפים בעיר שלכם';
   _alert(`💡 מחיר משוער\n\nהסניף שלכם לא מפרסם את המוצר הזה, אז המחיר הוא הממוצע ב${e.n === 1 ? 'סניף אחד' : e.n + ' סניפים'} מ${where}: ${_gpMoney(e.avg)}${e.n > 1 ? ` (בין ${_gpMoney(e.min)} ל-${_gpMoney(e.max)})` : ''}${e.weighted ? ' לק"ג' : ''}.`);
+}
+// A product the branch's file doesn't list (it isn't found by name): add it by its barcode and a name.
+// It's linked like any product; the price is the estimate (the average in other branches)
+const _gpAddBtn = (code = '') => `<button class="gp-add-own" onclick="_gpAddOwn('${esc(code)}')">➕ לא מצאתם? הוסיפו מוצר לפי ברקוד</button>`;
+let _gpAddTimer = null, _gpAddSeq = 0, _gpAddFound = null;
+function _gpAddOwn(code = '') {
+  const box = el('gpResults'), p = S.groceryPool.find(x => x.id === _gpPickFor);
+  if (!box || !p) return;
+  _gpAddFound = null;
+  box.innerHTML = `<div class="gp-add-form">
+    <div class="gp-sheet-sec">הוספת מוצר לפי ברקוד</div>
+    <div class="gp-add-lbl">ברקוד (המספר מתחת לקווים)</div>
+    <div class="gp-search-row">
+      <input class="g-input" id="gpAddCode" inputmode="numeric" dir="ltr" placeholder="7290000000000" value="${esc(code)}" oninput="_gpAddLookupSoon()">
+      <button class="gp-scan-btn" onclick="el('gpScanCam').click()" aria-label="צילום ברקוד" title="צילום ברקוד">📷</button>
+    </div>
+    <div class="gp-add-lbl">שם המוצר</div>
+    <input class="g-input" id="gpAddName" placeholder="למשל: גבינה צהובה עמק 200 גרם" value="" oninput="this.dataset.typed='1'">
+    <div id="gpAddInfo" class="gp-add-info"></div>
+    <div class="gp-sheet-btns">
+      <button class="gp-btn" onclick="_gpAddSave()">שמירה</button>
+      <button class="gp-btn2" onclick="_gpSearchNow()">חזרה לחיפוש</button>
+    </div>
+  </div>`;
+  (code ? el('gpAddName') : el('gpAddCode'))?.focus();
+  if (code) _gpAddLookup();
+}
+function _gpAddLookupSoon() { clearTimeout(_gpAddTimer); _gpAddTimer = setTimeout(_gpAddLookup, 400); }
+// What the barcode is: sold at the branch after all, known in other chains (its name), or unknown
+async function _gpAddLookup() {
+  clearTimeout(_gpAddTimer);
+  const code = (el('gpAddCode')?.value || '').replace(/\D/g, ''), info = el('gpAddInfo');
+  _gpAddFound = null;
+  if (!info) return;
+  if (code.length < 8) { info.innerHTML = ''; return; }
+  const seq = ++_gpAddSeq;
+  info.innerHTML = '<span class="gp-muted">בודק את הברקוד…</span>';
+  try {
+    const d = await _gpFetch('search', { store: _gpCfg().store, q: code });
+    if (seq !== _gpAddSeq || !el('gpAddInfo')) return;
+    const here = d.byCode && (d.results || [])[0];
+    const name = here?.name || d.seenAs?.name;
+    const nameIn = el('gpAddName');
+    if (name && nameIn && !nameIn.dataset.typed) nameIn.value = name;
+    _gpAddFound = { code, here: here || null, seenAs: d.seenAs || null };
+    info.innerHTML = here ? `✅ הסניף שלכם מוכר את המוצר: <b>${esc(here.name)}</b> · ${_gpMoney(here.price)}`
+      : d.seenAs ? `💡 נמכר ב${esc(d.seenAs.chainName || 'רשתות אחרות')} — יקבל <b>מחיר משוער</b> (הממוצע בסניפים אחרים)`
+      : 'לא מצאנו את הברקוד באף רשת. אפשר לשמור בכל זאת — בלי מחיר.';
+  } catch (e) { if (seq === _gpAddSeq && el('gpAddInfo')) el('gpAddInfo').innerHTML = '<span class="gp-muted">לא הצלחנו לבדוק את הברקוד — אפשר לשמור בכל זאת.</span>'; }
+}
+function _gpAddSave() {
+  const poolId = _gpPickFor, code = (el('gpAddCode')?.value || '').replace(/\D/g, ''), name = (el('gpAddName')?.value || '').trim();
+  const info = el('gpAddInfo');
+  if (!/^\d{6,14}$/.test(code)) { if (info) info.innerHTML = '<span class="gp-warn">הקלידו את מספר הברקוד (6–14 ספרות) או צלמו אותו.</span>'; return; }
+  if (!name) { if (info) info.innerHTML = '<span class="gp-warn">כתבו את שם המוצר.</span>'; el('gpAddName')?.focus(); return; }
+  const f = _gpAddFound?.code === code ? _gpAddFound : null;
+  if (f?.here) { window._gpLastResults = { [code]: f.here }; return _gpPick(poolId, code); }
+  _gpPickElsewhere(poolId, code, name);
 }
 // From the barcode search: link a product the branch doesn't sell — priced by the estimate
 function _gpPickElsewhere(poolId, code, name) {

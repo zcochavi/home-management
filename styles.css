@@ -2912,3 +2912,11 @@ html[dir="ltr"] .chore-fab-wrap { align-items: flex-end; }
 .gp-deal.club { color: var(--gray-400); font-weight: 500; }
 .gp-was { display: block; font-size: 10.5px; color: var(--gray-400); }
 .gp-clubs .gp-chain.sel { background: var(--success-bg); border-color: var(--success); color: #15803d; }
+
+/* Prices: adding a product by its barcode (when the branch's file doesn't list it) */
+.gp-add-own { display: block; width: 100%; margin: 10px 0 4px; padding: 10px; border: 1.5px dashed var(--primary-500); border-radius: 10px; background: transparent; color: var(--primary-500); font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.gp-add-form { padding: 2px 2px 6px; }
+.gp-add-form .g-input { width: 100%; box-sizing: border-box; }
+.gp-add-lbl { font-size: 12px; color: var(--gray-500); margin: 10px 0 4px; }
+.gp-add-info { font-size: 13px; margin: 10px 0 2px; min-height: 18px; line-height: 1.4; }
+.gp-add-info .gp-warn { color: #b45309; }
