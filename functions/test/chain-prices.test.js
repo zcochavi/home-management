@@ -154,3 +154,26 @@ test('matching by name: the right product even when its long name ranks low', ()
   const by = new Map(items.map(x => [x.code, x]));
   assert.strictEqual(cp.matchItem(by, items, { product: 'ביצים *12 L', name: 'ביצים', weighted: false }).p.code, 'reg');
 });
+
+test('promotions: both layouts from real files (Rami Levy / Shufersal grouped, Good Pharm flat), and what a deal costs', () => {
+  const fs = require('fs'), path = require('path');
+  const read = f => fs.readFileSync(path.join(__dirname, 'fixtures', f), 'utf8').replace(/^﻿/, '');
+  // (fixtures from the MIT-licensed israeli-prices package's tests)
+  const rl = cp.parsePromos(read('ramilevy_promofull.xml'));
+  assert.deepStrictEqual(rl.map(p => [p.desc, p.club, p.items.length]), [['אננס ב7.90 מוג9-רמי לוי בשכונה', false, 1], ['פסטה 500 גרם אסם 4ב20', false, 10]]);
+  assert.deepStrictEqual(rl[1].items[0], ['7290000060217', 4, 20, 27.54, 0]);
+  assert.ok(rl[1].start < Date.parse('2026-08-01') && rl[1].end > Date.parse('2026-10-03'));
+  const sh = cp.parsePromos(read('shufersal_promofull.xml'));
+  assert.deepStrictEqual([sh[0].club, sh[0].minAmt, sh[0].items.length], [false, 99, 36]);
+  const gp = cp.parsePromos(read('goodpharm_promofull.xml'));
+  assert.deepStrictEqual(gp[0].items[0], ['7297529246436', 1, 69.9, 0, 0]); // flat: reward on the promotion
+  // a club-only promotion
+  assert.strictEqual(cp.parsePromos('<Promotion><PromotionID>1</PromotionID><ClubID>1 - מועדון</ClubID><PromotionItems><Item><ItemCode>5</ItemCode></Item></PromotionItems></Promotion>')[0].club, true);
+  // costs: 4 for ₪20 at ₪6.90 each
+  const pasta = rl[1].items[0];
+  assert.deepStrictEqual([3, 4, 5, 8].map(q => { const c = cp.promoCost(pasta, 6.9, q); return [Math.round(c.total * 100) / 100, c.applied, c.short]; }),
+    [[20.7, false, 1], [20, true, 0], [26.9, true, 0], [40, true, 0]]);
+  assert.strictEqual(Math.round(cp.promoCost(rl[0].items[0], 14.9, 1.5).total * 100) / 100, 11.85); // per kilo
+  assert.deepStrictEqual(cp.promoCost(['x', 1, 0, 50, 0], 10, 2), { total: 10, applied: true, short: 0 }); // 50% off
+  assert.deepStrictEqual(cp.promoCost(sh[0].items[0], 10, 2), { total: 20, applied: false, short: 0 }); // a gift: no change
+});

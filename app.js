@@ -8006,6 +8006,7 @@ function renderGsPrices() {
       <input type="checkbox" class="gp-toggle" ${on ? 'checked' : ''} onchange="_gpSetOn(this.checked)"></label>
     <button class="gs-row" onclick="openGpSettings()"><span>היכן אני קונה<small>${cfg.store ? esc((cfg.chainName || '') + ' · ' + (cfg.storeLabel || '')) : 'עוד לא נבחר סניף'}</small></span><span class="gp-row-go">${cfg.store ? 'שינוי' : 'בחירה'} ‹</span></button>
     <button class="gs-row" onclick="openGpCompareSettings()" ${cfg.store ? '' : 'disabled'}><span>סניפים להשוואה<small>${cmp}</small></span><span class="gp-row-go">שינוי ‹</span></button>
+    <button class="gs-row" onclick="openGpClubs()"><span>מועדוני לקוחות<small>${(cfg.clubs || []).length ? esc((cfg.clubs || []).map(c => (_gpChains || GP_CHAINS_FALLBACK).find(x => x.id === c)?.name || c).join(', ')) : 'מבצעים לחברי מועדון לא נספרים'}</small></span><span class="gp-row-go">שינוי ‹</span></button>
   </div>`;
 }
 function closeGrocerySettings() { el('grocerySettingsPanel').classList.add('hidden'); }
@@ -10695,7 +10696,7 @@ function renderShoppingList() {
     const qtyBadge = `<span class="unit-badge slist-req-badge" style="${badgeStyle}">${fmtQty(requested, item.qtyType)}</span>`;
     const line = gp ? _gpLine(item) : null;
     return `<div class="slist-item${item.smart && _smartJustAdded.has(item.id) ? ' gfill-new' : ''}">
-      <div class="slist-item-name">${item.smart ? '<span class="gfill-mark" title="נוסף ע״י מילוי חכם">✨</span>' : ''}${esc(item.name)} ${qtyBadge}${line ? _gpProductLine(line, item.poolId) : item.smart && item.smartWhy ? `<div class="gfill-why">${esc(item.smartWhy)}</div>` : ''}</div>
+      <div class="slist-item-name">${item.smart ? '<span class="gfill-mark" title="נוסף ע״י מילוי חכם">✨</span>' : ''}${esc(item.name)} ${qtyBadge}${line ? _gpProductLine(line, item.poolId) + _gpDealHtml(line) : item.smart && item.smartWhy ? `<div class="gfill-why">${esc(item.smartWhy)}</div>` : ''}</div>
       ${line ? _gpPriceHtml(line, actual) : ''}
       <input class="qty-input${isKg?' kg':''}" type="number"
         min="${isKg?'0.001':'1'}" step="${isKg?'0.001':'1'}" value="${actual}"
@@ -10856,6 +10857,7 @@ async function doneShopping() {
       const line = _gpOn() ? _gpLine(x) : null;
       if (line?.state === 'priced') {
         b.price = line.pr.price; b.total = Math.round(line.total * 100) / 100; b.chain = _gpChain(); b.chainName = _gpCfg()?.chainName || '';
+        if (line.deal?.applied && line.deal.clubOk) b.deal = line.deal.desc;
         if (line.pr.estimated) b.estimated = true; // an average of other branches, not this branch's price
         else if (line.pool) _gpSetLastPrice(line.pool, line.pr.price);
       }
@@ -11092,6 +11094,45 @@ function _gpUnitGrams(pool, pr) {
 }
 const _gpKg = kg => (Math.round(kg * 10) / 10 || Math.round(kg * 100) / 100).toString();
 // One list (or cart) entry's price: { state: 'priced' | 'unlinked' | 'missing' | 'loading' | 'needWeight', … }
+// ── Promotions ── (from the branch's Promo files, attached by the server as pr.promos)
+// The family's customer clubs: familyData.groceryPrices.clubs = [chain…] — club-only deals count there
+const _gpClubs = () => _gpCfg()?.clubs || [];
+// What a deal makes qty units cost (functions/chain-prices-helpers.js promoCost, the same rules):
+// DiscountedPrice is for MinQty units together; per kilo when sold by weight; a rate takes a share off
+function _gpPromoCost(deal, price, qty) {
+  const [, minQty, dprice, rate, weighted] = deal;
+  const regular = price * qty;
+  if (dprice > 0 && (weighted || minQty < 1)) return { total: dprice * qty, applied: dprice < price, short: 0 };
+  if (dprice > 0) {
+    const n = Math.max(1, Math.round(minQty));
+    if (qty < n) return { total: regular, applied: false, short: Math.ceil(n - qty) };
+    const groups = Math.floor(qty / n), total = groups * dprice + (qty - groups * n) * price;
+    return { total, applied: total < regular - 0.001, short: 0 };
+  }
+  if (rate > 0) {
+    const n = Math.max(1, Math.round(minQty || 1));
+    if (qty < n) return { total: regular, applied: false, short: Math.ceil(n - qty) };
+    return { total: regular * (1 - rate / 100), applied: true, short: 0 };
+  }
+  return { total: regular, applied: false, short: 0 };
+}
+// The best deal for this quantity in this chain: { total, deal: { desc, end, applied, short, club, clubOk } }
+function _gpBestDeal(pr, qty, chain) {
+  const regular = pr.price * qty;
+  let best = null, pending = null, clubOnly = null;
+  (pr.promos || []).forEach(p => {
+    if (!p.deal) return;
+    const ok = !p.club || _gpClubs().includes(chain);
+    const c = _gpPromoCost(p.deal, pr.price, qty);
+    const info = { desc: p.desc, end: p.end, club: p.club, clubOk: ok, applied: c.applied, short: c.short, total: c.total };
+    if (!ok) { if (c.applied && (!clubOnly || c.total < clubOnly.total)) clubOnly = info; return; }
+    if (c.applied) { if (!best || c.total < best.total) best = info; }
+    else if (c.short && (!pending || c.short < pending.short)) pending = info;
+    else if (!c.applied && !c.short && !pending && p.minAmt) pending = { ...info, gift: true };
+  });
+  if (best) return { total: best.total, regular, deal: best };
+  return { total: regular, regular, deal: pending || clubOnly || null };
+}
 function _gpLine(item) {
   const pool = S.groceryPool.find(p => p.id === item.poolId);
   const code = _gpBarcode(pool);
@@ -11107,9 +11148,20 @@ function _gpLine(item) {
     const grams = _gpUnitGrams(pool, pr);
     if (!grams) return { state: 'needWeight', pool, code, pr };
     const kg = qty * grams / 1000;
-    return { state: 'priced', pool, code, pr, total: pr.price * kg, est: true, kg, delta };
+    const bd = _gpBestDeal(pr, kg, _gpChain());
+    return { state: 'priced', pool, code, pr, total: bd.total, regular: bd.regular, deal: bd.deal, est: true, kg, delta };
   }
-  return { state: 'priced', pool, code, pr, total: pr.price * qty, est: !!pr.weighted || !!pr.estimated, delta };
+  const bd = pr.estimated ? { total: pr.price * qty, regular: pr.price * qty, deal: null } : _gpBestDeal(pr, qty, _gpChain());
+  return { state: 'priced', pool, code, pr, total: bd.total, regular: bd.regular, deal: bd.deal, est: !!pr.weighted || !!pr.estimated, delta };
+}
+// The deal under an item: applied (green), a few more to reach it, or club only
+function _gpDealHtml(line) {
+  const d = line?.deal;
+  if (!d) return '';
+  const until = d.end ? ` · עד ${new Date(d.end).getDate()}.${new Date(d.end).getMonth() + 1}` : '';
+  const cls = d.applied && d.clubOk ? 'on' : !d.clubOk ? 'club' : 'pending';
+  const extra = !d.clubOk ? ' · לחברי מועדון' : d.short ? ` · עוד ${d.short} למבצע` : d.gift ? '' : '';
+  return `<div class="gp-deal ${cls}" title="${esc(d.desc)}${until}">🏷️ ${esc(d.desc)}${extra}${d.applied && d.clubOk ? until : ''}</div>`;
 }
 function _gpProductLine(line, poolId) {
   const pick = `onclick="openGpPicker(${poolId});event.stopPropagation()"`;
@@ -11131,7 +11183,8 @@ function _gpPriceHtml(line, qty) {
   const mult = !line.est && qty > 1 ? `<span class="gp-mult">${qty} × ${line.pr.price.toFixed(2)}</span>` : '';
   // the branch doesn't list it: the average elsewhere, marked (tap for where it comes from)
   const estChip = line.pr.estimated ? `<span class="gp-estchip" onclick="_gpEstInfo('${esc(String(line.pr.code))}');event.stopPropagation()" role="button">מחיר משוער</span>` : '';
-  return `<div class="gp-price"><b class="${line.est ? 'gp-est' : ''}">${line.est ? '~' : ''}${_gpMoney(line.total)}</b>${estChip || badge || mult}</div>`;
+  const was = line.deal?.applied && line.deal.clubOk && line.regular > line.total + 0.004 ? `<s class="gp-was">${_gpMoney(line.regular)}</s>` : '';
+  return `<div class="gp-price"><b class="${line.est ? 'gp-est' : ''}">${line.est ? '~' : ''}${_gpMoney(line.total)}</b>${was || estChip || badge || mult}</div>`;
 }
 // The card above the list: the estimated total, what is already in the cart, and the branch
 function _gpTotalHtml() {
@@ -11150,6 +11203,8 @@ function _gpTotalHtml() {
   if (left.length) notes.push(left.length === 1 ? `${left[0].x.name} לא בחשבון` : `${left.length} פריטים לא בחשבון`);
   if (est) notes.push('~ לפי משקל');
   if (estimated) notes.push(estimated === 1 ? 'פריט אחד במחיר משוער' : `${estimated} פריטים במחיר משוער`);
+  const saved = priced.reduce((a, o) => a + (o.l.deal?.applied && o.l.deal.clubOk ? Math.max(0, (o.l.regular || 0) - o.l.total) : 0), 0);
+  if (saved >= 0.5) notes.unshift(`🏷️ חוסכים ${_gpMoney(saved)} במבצעים`);
   return `<div class="gp-total-card">
     <div class="gp-total-row">
       <div><div class="gp-total-lbl">סה"כ משוער</div>
@@ -11375,13 +11430,14 @@ function _gpUnlink(poolId, skip) {
 // for that chain, or a real barcode), else by name. An item a branch doesn't have is counted at the
 // family branch's price, so totals stay comparable; the row says how many it found.
 let _gpCmp = null;
-function _gpCost(pr, item, pool) {
-  const qty = Number(item.qty ?? 1) || 1;
+function _gpCost(pr, item, pool, chain) {
+  let qty = Number(item.qty ?? 1) || 1;
   if (pr.weighted && item.qtyType !== 'kg') {
     const g = _gpUnitGrams(pool, pr);
-    return g ? pr.price * qty * g / 1000 : null;
+    if (!g) return null;
+    qty = qty * g / 1000;
   }
-  return pr.price * qty;
+  return chain ? _gpBestDeal(pr, qty, chain).total : pr.price * qty; // with that chain's deals
 }
 async function openGpCompare() {
   const cfg = _gpCfg();
@@ -11411,7 +11467,7 @@ async function openGpCompare() {
     _gpCmp.error = 'לא הצלחנו למצוא את הסניפים בעיר. נסו שוב.'; _gpRenderCmp(); return;
   }
   // the family's branch from what's already loaded; the rest from the server, four at a time
-  _gpCmp.res[mine] = _gpCmpResult(items.map(o => o.line.state === 'priced' ? { ...o.line.pr, how: 'code' } : null));
+  _gpCmp.res[mine] = _gpCmpResult(items.map(o => o.line.state === 'priced' ? { ...o.line.pr, how: 'code' } : null), cfg.chain);
   _gpRenderCmp();
   const queue = _gpCmp.stores.filter(st => st.chain + ':' + st.id !== mine);
   const worker = async () => {
@@ -11422,7 +11478,7 @@ async function openGpCompare() {
           weighted: o.line.pr ? !!o.line.pr.weighted : null })) };
         const d = await _gpFetch('basket', { chain: st.chain, store: st.id }, body);
         if (_gpCmp?.key !== key) return;
-        _gpCmp.res[k] = _gpCmpResult(d.matches || []);
+        _gpCmp.res[k] = _gpCmpResult(d.matches || [], st.chain);
       } catch (e) {
         if (_gpCmp?.key !== key) return;
         _gpCmp.res[k] = { error: true };
@@ -11433,12 +11489,12 @@ async function openGpCompare() {
   await Promise.all([worker(), worker(), worker(), worker()]);
 }
 // A branch's matches → its total (missing items at the family branch's price) and per item lines
-function _gpCmpResult(matches) {
+function _gpCmpResult(matches, chain) {
   let total = 0, found = 0, counted = 0;
   const lines = _gpCmp.items.map((o, i) => {
     const m = matches[i];
     const mineCost = o.line.state === 'priced' ? o.line.total : null;
-    const cost = m ? _gpCost(m, o.x, o.pool) : null;
+    const cost = m ? _gpCost(m, o.x, o.pool, chain) : null;
     if (cost != null) { total += cost; found++; counted++; return { m, cost, how: m.how }; }
     if (mineCost != null) { total += mineCost; counted++; }
     return { m: null, cost: mineCost, fallback: mineCost != null };
@@ -11599,6 +11655,27 @@ function _gpToggleCompareStore(chain, id) {
   // choosing a branch means comparing the chosen ones; removing the last goes back to the city
   _gpSaveCfg({ compare: { mode: stores.length ? (has ? cmp.mode : 'mine') : 'city', stores } });
   openGpCompareSettings();
+}
+
+// The chains whose customer club the family is in: their club-only deals count in the prices
+async function openGpClubs() {
+  const render = () => {
+    const clubs = new Set(_gpClubs()), chains = _gpChains || GP_CHAINS_FALLBACK;
+    _gpSheet(`
+      <div class="gp-sheet-h">מועדוני לקוחות</div>
+      <div class="gp-sheet-sub">באילו רשתות אתם חברי מועדון? מבצעים לחברי מועדון ייכנסו למחיר רק ברשתות שתסמנו.</div>
+      <div class="gp-chains gp-clubs">${chains.map(c => `<button class="gp-chain${clubs.has(c.id) ? ' sel' : ''}" onclick="_gpToggleClub('${esc(c.id)}')">${clubs.has(c.id) ? '✓ ' : ''}${esc(c.name)}</button>`).join('')}</div>
+      <div class="gp-sheet-btns"><button class="gp-btn" onclick="_gpCloseSheet()">סגירה</button></div>`);
+  };
+  render();
+  _gpSheetKind = 'clubs';
+  if (!_gpChains) { try { _gpChains = (await _gpFetch('chains')).chains; } catch (e) {} if (_gpSheetKind === 'clubs') render(); }
+}
+function _gpToggleClub(id) {
+  const clubs = new Set(_gpClubs());
+  clubs.has(id) ? clubs.delete(id) : clubs.add(id);
+  _gpSaveCfg({ clubs: [...clubs] });
+  openGpClubs();
 }
 
 // Settings: prices on/off, the chain and the branch

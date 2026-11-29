@@ -21,11 +21,11 @@ const HATZI_HINAM = { slug: 'hatzi-hinam', chainId: '7290700100008', base: 'http
 const CHAINS = {
   'hatzi-hinam': {
     ...HATZI_HINAM, name: 'חצי חינם', portal: 'listing',
-    listUrl: (kind, page) => `${HATZI_HINAM.base}/Prices?t=${{ prices: 1, updates: 1, promos: 2, stores: 3 }[kind]}&p=${page}`,
+    listUrl: (kind, page) => `${HATZI_HINAM.base}/Prices?t=${{ prices: 1, updates: 1, promos: 2, promoUpdates: 2, stores: 3 }[kind]}&p=${page}`,
   },
   shufersal: {
     slug: 'shufersal', chainId: '7290027600007', base: 'https://prices.shufersal.co.il', name: 'שופרסל', portal: 'listing', byStore: true,
-    listUrl: (kind, page, storeId) => `https://prices.shufersal.co.il/FileObject/UpdateCategory?catID=${{ prices: 2, updates: 1, promos: 4, stores: 5 }[kind]}&storeId=${storeId || 0}&page=${page}`,
+    listUrl: (kind, page, storeId) => `https://prices.shufersal.co.il/FileObject/UpdateCategory?catID=${{ prices: 2, updates: 1, promos: 4, promoUpdates: 3, stores: 5 }[kind]}&storeId=${storeId || 0}&page=${page}`,
   },
 };
 // The other supermarket chains, by the shared portal they publish on (logins are public — listed on
@@ -298,4 +298,66 @@ function matchItem(byCode, items, it) {
   return { p: best, how: 'name' };
 }
 
-module.exports = { sizeTokens, sameCity, notAShop, matchItem, CHAINS, CERBERUS, carrefourFiles, cerberusCsrf, CITY_NAMES, cityName, storeLabel, rankProducts, HATZI_HINAM, listingLinks, parseFilename, sameStore, toText, parseStores, parsePrices, findStore, searchProducts, norm };
+
+// ── Promotions (Promo / PromoFull files) ──
+// Two layouts: grouped (Shufersal, Rami Levy: <Groups><Group><PromotionItems><PromotionItem> with
+// the reward on each item) and flat (<PromotionItems><Item> with the reward on the promotion).
+// DiscountedPrice is the price of MinQty units together ("4ב20": MinQty 4, DiscountedPrice 20); for
+// products sold by weight (MinQty < 1) it's the price per kilo. A promotion with no price but a
+// discount rate takes that much off; one with neither (a gift, "buy for ₪99") changes no price.
+// ClubID "0" / "0 - כלל הלקוחות" / "0=אין" is everyone; anything else is for club members.
+const leaf = (block, tag) => { const m = new RegExp(`<${tag}>([^<]*)</${tag}>`, 'i').exec(block); return m ? decodeXml(m[1]) : ''; };
+function promoTime(block, which) {
+  const dt = leaf(block, `Promotion${which}DateTime`);
+  const d = dt ? dt.slice(0, 10) : leaf(block, `Promotion${which}Date`);
+  if (!/^\d{4}-\d{2}-\d{2}/.test(d)) return null;
+  const h = (dt && dt.length > 11 ? dt.slice(11, 16) : '') || leaf(block, `Promotion${which}Hour`).slice(0, 5) || (which === 'End' ? '23:59' : '00:00');
+  const ms = Date.parse(`${d.slice(0, 10)}T${/^\d{2}:\d{2}$/.test(h) ? h : '00:00'}:00+02:00`); // Israel time (summer an hour off — fine for whole days)
+  return Number.isFinite(ms) ? ms : null;
+}
+function parsePromos(xml) {
+  const out = [];
+  const re = /<Promotion\b[^>]*>([\s\S]*?)<\/Promotion>/gi;
+  let m;
+  while ((m = re.exec(String(xml)))) {
+    const b = m[1];
+    const clubRaw = (/<ClubI[dD]>([^<]*)<\/ClubI[dD]>/.exec(b) || [])[1] || '0';
+    const club = !/^\s*0(\s|$|=|-)/.test(clubRaw) && clubRaw.trim() !== '';
+    const top = { minQty: num(leaf(b, 'MinQty')), price: num(leaf(b, 'DiscountedPrice')), rate: num(leaf(b, 'DiscountRate')) };
+    const minAmt = num(leaf(b, 'MinPurchaseAmount') || leaf(b, 'MinPurchaseAmnt')) || 0;
+    const items = [];
+    const ir = /<(PromotionItem|Item)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+    let im;
+    while ((im = ir.exec(b))) {
+      const ib = im[2], code = leaf(ib, 'ItemCode');
+      if (!code || leaf(ib, 'IsGiftItem') === '1' && im[1] === 'Item') continue; // the gift itself, not what's bought
+      const minQty = num(leaf(ib, 'MinQty')) ?? top.minQty, price = num(leaf(ib, 'DiscountedPrice')) ?? top.price, rate = num(leaf(ib, 'DiscountRate')) ?? top.rate;
+      items.push([code, minQty ?? 1, price ?? 0, rate ?? 0, leaf(ib, 'bIsWeighted') === '1' ? 1 : 0]);
+    }
+    if (!items.length) continue;
+    out.push({ id: leaf(b, 'PromotionID') || leaf(b, 'PromotionId'), desc: leaf(b, 'PromotionDescription'),
+      start: promoTime(b, 'Start'), end: promoTime(b, 'End'), club, minAmt, items });
+  }
+  return out;
+}
+// What a promotion makes `qty` units cost (regular price `price` each; for sold-by-weight, qty in kg).
+// → { total, applied, short } — short: how many more units reach it (0 when applied or n/a)
+function promoCost(promo, price, qty) {
+  const [, minQty, dprice, rate, weighted] = promo;
+  const regular = price * qty;
+  if (dprice > 0 && (weighted || minQty < 1)) return { total: dprice * qty, applied: dprice < price, short: 0 };       // per kilo
+  if (dprice > 0) {
+    const n = Math.max(1, Math.round(minQty));
+    if (qty < n) return { total: regular, applied: false, short: Math.ceil(n - qty) };
+    const groups = Math.floor(qty / n), total = groups * dprice + (qty - groups * n) * price;
+    return { total, applied: total < regular - 0.001, short: 0 };
+  }
+  if (rate > 0) {
+    const n = Math.max(1, Math.round(minQty || 1));
+    if (qty < n) return { total: regular, applied: false, short: Math.ceil(n - qty) };
+    return { total: regular * (1 - rate / 100), applied: true, short: 0 };
+  }
+  return { total: regular, applied: false, short: 0 }; // a gift / spend-threshold promotion: no price change
+}
+
+module.exports = { parsePromos, promoCost, sizeTokens, sameCity, notAShop, matchItem, CHAINS, CERBERUS, carrefourFiles, cerberusCsrf, CITY_NAMES, cityName, storeLabel, rankProducts, HATZI_HINAM, listingLinks, parseFilename, sameStore, toText, parseStores, parsePrices, findStore, searchProducts, norm };
