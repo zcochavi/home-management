@@ -10696,7 +10696,7 @@ function renderShoppingList() {
     const qtyBadge = `<span class="unit-badge slist-req-badge" style="${badgeStyle}">${fmtQty(requested, item.qtyType)}</span>`;
     const line = gp ? _gpLine(item) : null;
     return `<div class="slist-item${item.smart && _smartJustAdded.has(item.id) ? ' gfill-new' : ''}">
-      <div class="slist-item-name">${item.smart ? '<span class="gfill-mark" title="נוסף ע״י מילוי חכם">✨</span>' : ''}${esc(item.name)} ${qtyBadge}${line ? _gpProductLine(line, item.poolId) + _gpDealHtml(line) : item.smart && item.smartWhy ? `<div class="gfill-why">${esc(item.smartWhy)}</div>` : ''}</div>
+      <div class="slist-item-name">${item.smart ? '<span class="gfill-mark" title="נוסף ע״י מילוי חכם">✨</span>' : ''}${esc(item.name)} ${qtyBadge}${line ? _gpProductLine(line, item.poolId) + _gpDealHtml(line, item.id) : item.smart && item.smartWhy ? `<div class="gfill-why">${esc(item.smartWhy)}</div>` : ''}</div>
       ${line ? _gpPriceHtml(line, actual) : ''}
       <input class="qty-input${isKg?' kg':''}" type="number"
         min="${isKg?'0.001':'1'}" step="${isKg?'0.001':'1'}" value="${actual}"
@@ -11162,13 +11162,67 @@ function _gpLine(item) {
   return { state: 'priced', pool, code, pr, total: bd.total, regular: bd.regular, deal: bd.deal, est: !!pr.weighted || !!pr.estimated, delta };
 }
 // The deal under an item: applied (green), a few more to reach it, or club only
-function _gpDealHtml(line) {
+function _gpDealHtml(line, itemId) {
   const d = line?.deal;
   if (!d) return '';
   const until = d.end ? ` · עד ${new Date(d.end).getDate()}.${new Date(d.end).getMonth() + 1}` : '';
   const cls = d.applied && d.clubOk ? 'on' : !d.clubOk ? 'club' : 'pending';
   const extra = !d.clubOk ? ' · לחברי מועדון' : d.short ? ` · עוד ${d.short} למבצע` : d.gift ? '' : '';
-  return `<div class="gp-deal ${cls}" title="${esc(d.desc)}${until}">🏷️ ${esc(d.desc)}${extra}${d.applied && d.clubOk ? until : ''}</div>`;
+  const tap = itemId != null ? ` onclick="_gpDealInfo(${itemId});event.stopPropagation()" role="button"` : '';
+  return `<div class="gp-deal ${cls}"${tap} title="${esc(d.desc)}${until}">🏷️ ${esc(d.desc)}${extra}${d.applied && d.clubOk ? until : ''}</div>`;
+}
+// What a deal is, in words: "2 ב-₪12 (₪6.00 ליחידה)", "3+1 — אחת מכל 4 בחינם", "20% הנחה"…
+function _gpDealWords(deal, pr) {
+  const [, minQty, dprice, rate, weighted] = deal;
+  const pct = Math.min(100, rate > 100 ? rate / 100 : rate);
+  const n = Math.max(1, Math.round(minQty || 1));
+  if (dprice > 0 && (weighted || minQty < 1)) return `${_gpMoney(dprice)} לק"ג במקום ${_gpMoney(pr.price)}`;
+  if (dprice > 0 && n > 1) return `${n} ב-${_gpMoney(dprice)} · ${_gpMoney(dprice / n)} ליחידה במקום ${_gpMoney(pr.price)}`;
+  if (dprice > 0) return `${_gpMoney(dprice)} במקום ${_gpMoney(pr.price)}`;
+  if (pct >= 100 && n > 1) return `קונים ${n}, משלמים על ${n - 1} — אחת מכל ${n} בחינם`;
+  if (pct > 0 && n > 1) return `${Math.round(pct)}% הנחה על יחידה אחת מכל ${n}`;
+  if (pct > 0) return `${Math.round(pct)}% הנחה`;
+  return '';
+}
+const _gpDate = ms => { const d = new Date(ms); return `${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}`; };
+// Tapping a deal: every deal on the product, in full — what it is, until when, and what it does for
+// the quantity on the list (with a button to add the units that are missing for it)
+function _gpDealInfo(itemId) {
+  const item = S.shoppingList.find(i => i.id === itemId);
+  const line = item && _gpLine(item);
+  if (!line?.pr?.promos?.length) return;
+  const pr = line.pr, chain = _gpChain(), member = _gpClubs().includes(chain);
+  const qty = line.kg || Number(item.qty ?? 1) || 1;
+  const chainName = _gpCfg().chainName || '';
+  const deals = pr.promos.filter(p => p.deal && !/קופון|שובר/.test(p.desc || ''));
+  if (!deals.length) return;
+  const rows = deals.map(p => {
+    const c = _gpPromoCost(p.deal, pr.price, qty);
+    const ok = !p.club || member;
+    const status = !ok ? `🔒 לחברי מועדון ${esc(chainName)}. אם אתם חברים, סמנו את הרשת ב⚙️ ← מועדוני לקוחות`
+      : c.applied ? `✅ חל על ${line.kg ? _gpKg(qty) + ' ק"ג' : qty + " יח'"} ברשימה: ${_gpMoney(c.total)} במקום ${_gpMoney(pr.price * qty)} · חוסכים ${_gpMoney(pr.price * qty - c.total)}`
+      : c.short ? `חסרות עוד ${c.short} יח' כדי לקבל את המבצע`
+      : 'לא משנה את המחיר לכמות ברשימה';
+    const add = ok && c.short && !line.kg ? `<button class="gp-deal-add" onclick="_gpDealAdd(${itemId}, ${c.short})">➕ הוסיפו ${c.short} לרשימה</button>` : '';
+    return `<div class="gp-deal-card">
+      <div class="gp-deal-desc">🏷️ ${esc(p.desc)}</div>
+      ${_gpDealWords(p.deal, pr) ? `<div class="gp-deal-what">${esc(_gpDealWords(p.deal, pr))}</div>` : ''}
+      <div class="gp-deal-meta">${p.club ? '💳 מבצע מועדון · ' : ''}${p.end ? `בתוקף עד ${_gpDate(p.end)}` : ''}</div>
+      <div class="gp-deal-status">${status}</div>${add}
+    </div>`;
+  }).join('');
+  _alert(`<div class="gp-deal-info"><div class="gp-deal-prod">${esc(pr.name)}</div>
+    <div class="gp-deal-reg">${esc(chainName)} · מחיר רגיל ${_gpMoney(pr.price)}${pr.weighted ? ' לק"ג' : ''}</div>
+    ${rows}
+    <div class="gp-deal-foot">לפי קובץ המבצעים שהרשת מפרסמת. בקופה ייתכנו הבדלים.</div></div>`.replace(/\n\s*/g, '')); // the modal keeps line breaks
+}
+function _gpDealAdd(itemId, n) {
+  const item = S.shoppingList.find(i => i.id === itemId);
+  _cmodalClose(true);
+  if (!item) return;
+  const q = (Number(item.qty ?? 1) || 1) + n;
+  item.qty = q; item.requestedQty = Math.max(Number(item.requestedQty ?? 0) || 0, q);
+  saveGrocery(); renderShoppingList();
 }
 function _gpProductLine(line, poolId) {
   const pick = `onclick="openGpPicker(${poolId});event.stopPropagation()"`;
