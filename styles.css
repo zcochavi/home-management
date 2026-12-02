@@ -2948,3 +2948,8 @@ html[dir="ltr"] .chore-fab-wrap { align-items: flex-end; }
 .gp-deal-status { font-size: 13px; margin-top: 6px; line-height: 1.4; }
 .gp-deal-add { margin-top: 8px; font-family: inherit; font-size: 13px; font-weight: 600; color: var(--primary-500); background: transparent; border: 1.5px solid var(--primary-500); border-radius: 10px; padding: 6px 12px; cursor: pointer; }
 .gp-deal-foot { font-size: 11px; color: var(--gray-400); margin-top: 6px; }
+/* The row's price: the total with what it's made of ("4.90 × 2", the struck regular price, the estimate
+   chip, ▲/▼) centered under it and close to it; the two together centered on the quantity box */
+.slist-item > .gp-price { display: flex; flex-direction: column; align-items: center; text-align: center; line-height: 1.15; align-self: center; }
+.slist-item > .gp-price b { line-height: 1.2; }
+.slist-item > .gp-price > :not(b) { margin: 1px 0 0; }
