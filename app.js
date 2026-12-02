@@ -10877,6 +10877,7 @@ async function doneShopping() {
   const ttlCutoff = Date.now() - getShoppingHistoryTtlDays() * 24 * 60 * 60 * 1000;
   S.shoppingHistory = [entry, ...S.shoppingHistory.filter(e => e.ts >= ttlCutoff)].slice(0, 50);
   _logPurchases(entry);
+  if (familyData?.smartFillSkip?.length) _saveSmartSkip([]); // the smart fill may offer them again
   S.shoppingList = [];
   S.inCart = [];
   saveGrocery();
@@ -12050,7 +12051,7 @@ function _grocerySuggestions() {
   const listPools = new Set([...S.shoppingList, ...S.inCart].map(x => x.poolId).filter(Boolean));
   const onList = x => inList.has(_plKey(x.name)) || listPools.has(_poolForName(x.name, x.codes)?.id); // renamed, same product
   return _groceryStats(_purchaseLog)
-    .filter(x => x.due && !onList(x) && dismissed[_plKey(x.name)] !== trip)
+    .filter(x => x.due && !onList(x) && dismissed[_plKey(x.name)] !== trip && !_smartSkip().has(_plKey(x.name))) // (unticked in the smart fill)
     .sort((a, b) => b.score - a.score).slice(0, 6);
 }
 const _fmtEvery = g => g < 1.5 ? 'כל יום' : g < 6.5 ? `כל ~${Math.round(g)} ימים` : g < 10.5 ? 'בערך פעם בשבוע'
@@ -12065,8 +12066,8 @@ function _lastTripMissed() {
   try { if (localStorage.getItem(_missedDismissKey()) === String(last.ts)) return { trip: last, items: [] }; } catch (e) {}
   const inList = new Set([...S.shoppingList, ...S.inCart].map(x => _plKey(x.name)));
   const listPools = new Set([...S.shoppingList, ...S.inCart].map(x => x.poolId).filter(Boolean));
-  const seen = new Set();
-  const items = last.missed.filter(m => { const k = _plKey(m.name); if (!k || inList.has(k) || seen.has(k)) return false;
+  const seen = new Set(), skip = _smartSkip(); // (unticked in the smart fill: not offered until the next trip)
+  const items = last.missed.filter(m => { const k = _plKey(m.name); if (!k || inList.has(k) || seen.has(k) || skip.has(k)) return false;
     if (m.code && listPools.has(_poolForName(m.name, [m.code])?.id)) return false; seen.add(k); return true; });
   return { trip: last, items };
 }
@@ -12181,14 +12182,22 @@ function _smartFillPlan() {
   return [...plan.values()];
 }
 // What a tap would add: the plan, as list items (each pool item once, nothing already listed)
+// Items the family unticked in the smart-fill popup: not offered again until "סיימתי לקנות"
+// (familyData.smartFillSkip — names as _plKey, shared by the family)
+const _smartSkip = () => new Set(familyData?.smartFillSkip || []);
+function _saveSmartSkip(keys) {
+  if (!familyData) return;
+  familyData.smartFillSkip = keys;
+  if (S.uid && fbDb) fbDb.collection('families').doc(S.uid).update({ smartFillSkip: keys }).catch(e => console.error('smartFillSkip:', e));
+}
 function _smartFillItems() {
   const listed = new Set([...S.shoppingList, ...S.inCart].map(y => y.poolId).filter(Boolean));
-  const seen = new Set();
-  return _smartFillPlan().map((it, i) => {
+  const seen = new Set(), skip = _smartSkip();
+  return _smartFillPlan().filter(it => !skip.has(_plKey(it.name))).map((it, i) => {
     const pool = _poolForName(it.name, it.codes);
     const qty = pool?.lastQty || it.qty || 1;
     return { id: Date.now() + i, ...(pool ? { poolId: pool.id, category: pool.category } : {}), name: pool?.name || it.name,
-      qty, qtyType: pool?.qtyType || it.qtyType || 'count', requestedQty: qty, smart: true, smartWhy: it.why };
+      qty, qtyType: pool?.qtyType || it.qtyType || 'count', requestedQty: qty, smart: true, smartWhy: it.why, _key: _plKey(it.name) };
   }).filter(x => !x.poolId || (!listed.has(x.poolId) && !seen.has(x.poolId) && seen.add(x.poolId)));
 }
 function _smartFillBtnHtml() {
@@ -12196,10 +12205,51 @@ function _smartFillBtnHtml() {
   if (!_smartFillItems().length) return ''; // nothing to add: no button
   return `<div class="gfill-bar"><button class="gfill-btn" onclick="smartFillList()">✨ מלא לי את הרשימה</button></div>`;
 }
-function smartFillList() {
+// The tap: a popup of everything it would add, all ticked. Untick what isn't needed — those aren't
+// offered again until "סיימתי לקנות"
+async function smartFillList() {
+  const items = _smartFillItems();
+  if (!items.length) { renderShoppingList(); return; } // (the button is only shown when there's something)
+  const hidden = _smartSkip().size;
+  const ov = _cmodalEl();
+  ov.innerHTML = `<div class="cmodal-box gfill-pick" onclick="event.stopPropagation()">
+    <div class="cmodal-msg">✨ מה להוסיף לרשימה?</div>
+    <div class="gfill-sub">בטלו את הסימון ממה שלא צריך. לא נציע אותו שוב עד שתקישו "סיימתי לקנות".</div>
+    <button class="gfill-all" onclick="_smartPickAll()">ניקוי הכל</button>
+    <div class="gfill-list">${items.map((x, i) => `
+      <label class="gfill-row"><input type="checkbox" checked data-i="${i}" onchange="_smartPickCount()">
+        <span class="gfill-row-main"><span class="gfill-row-n">${esc(x.name)} <span class="gfill-q">${fmtQty(x.qty, x.qtyType)}</span></span>
+        ${x.smartWhy ? `<span class="gfill-row-why">${esc(x.smartWhy)}</span>` : ''}</span>
+      </label>`).join('')}</div>
+    ${hidden ? `<div class="gfill-hidden">🙈 ${hidden === 1 ? 'פריט אחד שהסרתם לא מוצע' : hidden + ' פריטים שהסרתם לא מוצעים'} עד "סיימתי לקנות" · <button onclick="_cmodalClose('reset')">להציע שוב</button></div>` : ''}
+    <div class="cmodal-btns">
+      <button class="cmodal-btn cmodal-ok" id="gfillGo" onclick="_cmodalClose('go')">הוספה (${items.length})</button>
+      <button class="cmodal-btn cmodal-cancel" onclick="_cmodalClose(false)">ביטול</button>
+    </div>
+  </div>`.replace(/\n\s*/g, ' ');
+  requestAnimationFrame(() => ov.classList.add('cmodal-visible'));
+  const ans = await new Promise(res => { _cmodalResolve = res; });
+  if (ans === 'reset') { _saveSmartSkip([]); renderShoppingList(); return smartFillList(); }
+  if (ans !== 'go') return; // cancelled: nothing added, nothing remembered
+  const ticked = new Set([...ov.querySelectorAll('.gfill-row input')].filter(c => c.checked).map(c => +c.dataset.i));
+  const dropped = items.filter((x, i) => !ticked.has(i));
+  if (dropped.length) _saveSmartSkip([...new Set([..._smartSkip(), ...dropped.map(x => x._key)])]);
+  const chosen = items.filter((x, i) => ticked.has(i)).map(({ _key, ...x }) => x);
+  if (!chosen.length) { renderShoppingList(); showToast(`לא נוסף כלום. לא נציע את ${dropped.length === 1 ? 'הפריט' : 'הפריטים'} שוב עד "סיימתי לקנות"`); return; }
+  _smartAdd(chosen);
+}
+function _smartPickCount() {
+  const boxes = [...document.querySelectorAll('.gfill-row input')], n = boxes.filter(c => c.checked).length;
+  const go = el('gfillGo'); if (go) go.textContent = n ? `הוספה (${n})` : 'שמירה';
+  const all = document.querySelector('.gfill-all'); if (all) all.textContent = n ? 'ניקוי הכל' : 'סימון הכל';
+}
+function _smartPickAll() {
+  const boxes = [...document.querySelectorAll('.gfill-row input')], on = !boxes.some(c => c.checked);
+  boxes.forEach(c => { c.checked = on; });
+  _smartPickCount();
+}
+function _smartAdd(added) {
   const before = S.shoppingList.map(x => x.id);
-  const added = _smartFillItems();
-  if (!added.length) { renderShoppingList(); return; } // (the button is only shown when there's something)
   S.shoppingList.push(...added);
   _smartJustAdded = new Set(added.map(x => x.id));
   _smartUndo = before;
