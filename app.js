@@ -8921,7 +8921,7 @@ function renderStatic() {
 }
 
 function applyRoleUI() {
-  el('poolAddTrigger').style.display = isParent()?'':'none';
+  _updatePoolFab();
   el('poolAddForm').style.display = 'none';
 }
 
@@ -10232,7 +10232,9 @@ function togglePoolAddForm(forceOpen) {
   const open = forceOpen !== undefined ? forceOpen : form.style.display === 'none';
   form.style.display = open ? '' : 'none';
   if (wrap) wrap.classList.toggle('active', open);
+  el('poolFab')?.classList.toggle('chore-fab-open', open); // the ＋ turns into ✕ while the form is open
   if (open) {
+    wrap?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     if (_poolLastCat) {
       const sel = el('poolCatSelect');
       if (sel) { sel.value = _poolLastCat; _buildSoftDd('ddPoolCat', 'poolCatSelect'); }
@@ -10334,6 +10336,11 @@ window.addEventListener('resize', () => {
   ['homeChips','choresChips','communityChips','childTabsContainer'].forEach(_applyChipsSpread);
 }, { passive: true });
 
+// The pool's ＋ (a floating button, like the other tabs'): parents, in the pool
+function _updatePoolFab() {
+  const w = el('poolFabWrap');
+  if (w) w.style.display = S.tab === 'grocery' && _grocerySection === 'pool' && isParent() ? '' : 'none';
+}
 function switchGrocerySection(sec) {
   if (!isParent() && sec !== 'shopping') sec = 'shopping';
   _grocerySection = sec;
@@ -10343,6 +10350,7 @@ function switchGrocerySection(sec) {
     el(`gtab-${s}`)?.classList.toggle('active', s === sec || (s === 'history' && sec === 'stats'));
   });
   if (sec !== 'shopping') el('doneShoppingBtn').style.display = 'none';
+  _updatePoolFab();
   if (sec === 'pool')     renderPool();
   if (sec === 'shopping') renderShoppingList();
   if (sec === 'history')  renderShoppingHistory();
@@ -13861,6 +13869,7 @@ function switchTab(tab) {
   const _lf = el('listsFabWrap'); if (_lf) _lf.style.display = tab === 'lists' ? '' : 'none'; if (tab !== 'lists') _listsHidePicker();
   if (tab !== 'homework') { const _hfw = el('hwFabWrap'); if (_hfw) _hfw.style.display = 'none'; _hwHidePicker(); }
   if (tab !== 'community') { _commHidePicker(); el('commFabWrap')?.style.setProperty('display', 'none'); }
+  _updatePoolFab();
   if (tab === 'homework' && getKids().includes(S.filter)) S.child = S.filter;
   if (tab === 'homework') renderHomework();
   if (_tutDefs()[tab]) setTimeout(() => _tutMaybeTrigger(tab), 700);
@@ -15661,10 +15670,10 @@ function _tutDefs() {
           text: '🏪 מאגר — רשימת המוצרים הקבועים שלכם.\n🛒 קניות — הרשימה שלוקחים לסופר.\n📋 היסטוריה — סיכומי קניות קודמות.',
         },
         {
-          sel: '#poolAddWrap',
+          sel: '#poolFab',
           before: () => switchGrocerySection('pool'),
           title: 'הוספת מוצר למאגר',
-          text: 'לחצו ➕ הוסף פריט להוספת מוצר חדש.\nניתן לבחור קטגוריה וסוג יחידה — יחידות (×) או משקל (ק"ג).',
+          text: 'לחצו על ＋ כדי להוסיף מוצר חדש.\nניתן לבחור קטגוריה וסוג יחידה — יחידות (×) או משקל (ק"ג).',
         },
         {
           sel: '#grocerySec-pool .card',
