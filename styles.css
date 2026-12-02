@@ -2955,3 +2955,15 @@ html[dir="ltr"] .chore-fab-wrap { align-items: flex-end; }
 .slist-item > .gp-price > :not(b) { margin: 1px 0 0; }
 .pool-add-wrap:not(.active) { margin-bottom: 0; } /* (its trigger moved to the ＋ button: nothing shows while closed) */
 #poolList { padding-bottom: 64px; } /* room under the last item for the ＋ button */
+
+/* Pool: the add popup (the add form moved into it) */
+.pool-add-pop { max-width: 360px; width: calc(100vw - 32px); box-sizing: border-box; }
+.pool-add-pop .cmodal-msg { margin-bottom: 12px; }
+#poolAddForm.in-popup { padding: 0; margin: 0 0 4px; }
+#poolAddForm.in-popup #poolItemInput { flex: 1 1 100%; width: 100%; box-sizing: border-box; font-size: 16px; }
+#poolAddForm.in-popup #addPoolBtn { display: none; }
+.pool-add-note { font-size: 13px; min-height: 18px; margin: 4px 0 10px; }
+.pool-add-note.ok { color: #15803d; }
+.pool-add-note.warn { color: #b45309; }
+.pool-add-more { background: var(--primary-50); color: var(--primary-600); }
+.pool-add-cancel { display: block; margin: 10px auto 0; font-family: inherit; font-size: 14px; font-weight: 600; color: var(--gray-500); background: none; border: none; cursor: pointer; padding: 4px 12px; }
