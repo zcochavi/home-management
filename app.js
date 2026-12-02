@@ -8921,7 +8921,7 @@ function renderStatic() {
 }
 
 function applyRoleUI() {
-  el('poolAddTrigger').style.display = isParent()?'':'none';
+  _updatePoolFab();
   el('poolAddForm').style.display = 'none';
 }
 
@@ -10225,20 +10225,51 @@ function toggleCatCollapse(el) {
   if (sec === 'pool') renderPool(); else renderShoppingList();
 }
 
-function togglePoolAddForm(forceOpen) {
+// ＋ in the pool: a popup with the add form (the same form, moved in and back out). "הוספה" adds and
+// closes; "הוספה והמשך" (and Enter) adds and stays open for the next one, keeping category and unit
+let _poolAddOpen = false;
+async function togglePoolAddForm(forceOpen) {
   const form = el('poolAddForm');
-  const wrap = el('poolAddWrap');
-  if (!form) return;
-  const open = forceOpen !== undefined ? forceOpen : form.style.display === 'none';
-  form.style.display = open ? '' : 'none';
-  if (wrap) wrap.classList.toggle('active', open);
-  if (open) {
-    if (_poolLastCat) {
-      const sel = el('poolCatSelect');
-      if (sel) { sel.value = _poolLastCat; _buildSoftDd('ddPoolCat', 'poolCatSelect'); }
-    }
-    setTimeout(() => el('poolItemInput')?.focus(), 30);
+  if (!form || !isParent()) return;
+  const open = forceOpen !== undefined ? forceOpen : !_poolAddOpen;
+  if (!open) { if (_poolAddOpen) _cmodalClose(false); return; }
+  if (_poolAddOpen) return;
+  _poolAddOpen = true;
+  const ov = _cmodalEl();
+  ov.innerHTML = `<div class="cmodal-box pool-add-pop" onclick="event.stopPropagation()">
+    <div class="cmodal-msg">➕ פריט חדש במאגר</div>
+    <div id="poolAddSlot"></div>
+    <div class="pool-add-note" id="poolAddNote"></div>
+    <div class="cmodal-btns">
+      <button class="cmodal-btn cmodal-ok" onclick="_poolAddFromPop(false)">הוספה</button>
+      <button class="cmodal-btn pool-add-more" onclick="_poolAddFromPop(true)">הוספה והמשך</button>
+    </div>
+    <button class="pool-add-cancel" onclick="_cmodalClose(false)">ביטול</button>
+  </div>`;
+  el('poolAddSlot').appendChild(form);
+  form.classList.add('in-popup'); form.style.display = '';
+  if (_poolLastCat) {
+    const sel = el('poolCatSelect');
+    if (sel) { sel.value = _poolLastCat; _buildSoftDd('ddPoolCat', 'poolCatSelect'); }
   }
+  el('poolFab')?.classList.add('chore-fab-open'); // the ＋ turns into ✕ while it's open
+  requestAnimationFrame(() => ov.classList.add('cmodal-visible'));
+  setTimeout(() => el('poolItemInput')?.focus(), 60);
+  await new Promise(res => { _cmodalResolve = res; });
+  // back where it lives, hidden and empty
+  form.classList.remove('in-popup'); form.style.display = 'none';
+  el('poolAddWrap')?.appendChild(form);
+  if (el('poolItemInput')) el('poolItemInput').value = '';
+  el('poolFab')?.classList.remove('chore-fab-open');
+  _poolAddOpen = false;
+}
+function _poolAddFromPop(more) {
+  const r = addPoolItem(), note = el('poolAddNote'), inp = el('poolItemInput');
+  if (!r) { inp?.focus(); return; } // no name
+  if (r.dup) { if (note) { note.textContent = `"${r.name}" כבר במאגר`; note.className = 'pool-add-note warn'; } inp?.select(); return; }
+  if (!more) { _cmodalClose(true); showToast(`✓ ${r.name} נוסף למאגר`, 'success'); return; }
+  if (note) { note.textContent = `✓ ${r.name} נוסף למאגר`; note.className = 'pool-add-note ok'; }
+  inp?.focus();
 }
 
 function togglePoolNewQtyType() {
@@ -10334,6 +10365,11 @@ window.addEventListener('resize', () => {
   ['homeChips','choresChips','communityChips','childTabsContainer'].forEach(_applyChipsSpread);
 }, { passive: true });
 
+// The pool's ＋ (a floating button, like the other tabs'): parents, in the pool
+function _updatePoolFab() {
+  const w = el('poolFabWrap');
+  if (w) w.style.display = S.tab === 'grocery' && _grocerySection === 'pool' && isParent() ? '' : 'none';
+}
 function switchGrocerySection(sec) {
   if (!isParent() && sec !== 'shopping') sec = 'shopping';
   _grocerySection = sec;
@@ -10343,6 +10379,7 @@ function switchGrocerySection(sec) {
     el(`gtab-${s}`)?.classList.toggle('active', s === sec || (s === 'history' && sec === 'stats'));
   });
   if (sec !== 'shopping') el('doneShoppingBtn').style.display = 'none';
+  _updatePoolFab();
   if (sec === 'pool')     renderPool();
   if (sec === 'shopping') renderShoppingList();
   if (sec === 'history')  renderShoppingHistory();
@@ -10530,17 +10567,14 @@ function addPoolItem() {
   if (!isParent()) return;
   const name = el('poolItemInput').value.trim();
   if (!name) return;
-  if (S.groceryPool.find(p => p.name.toLowerCase() === name.toLowerCase())) {
-    el('poolItemInput').value = '';
-    return;
-  }
+  if (S.groceryPool.find(p => p.name.toLowerCase() === name.toLowerCase())) return { name, dup: true };
   const category = el('poolCatSelect').value;
   _poolLastCat = category;
   S.groceryPool.push({ id: Date.now(), name, category, qtyType: _poolNewQtyType });
   el('poolItemInput').value = '';
   saveGrocery();
   renderPool();
-  setTimeout(() => el('poolItemInput')?.focus(), 30);
+  return { name };
 }
 
 function deletePoolItem(id) {
@@ -13861,6 +13895,7 @@ function switchTab(tab) {
   const _lf = el('listsFabWrap'); if (_lf) _lf.style.display = tab === 'lists' ? '' : 'none'; if (tab !== 'lists') _listsHidePicker();
   if (tab !== 'homework') { const _hfw = el('hwFabWrap'); if (_hfw) _hfw.style.display = 'none'; _hwHidePicker(); }
   if (tab !== 'community') { _commHidePicker(); el('commFabWrap')?.style.setProperty('display', 'none'); }
+  _updatePoolFab();
   if (tab === 'homework' && getKids().includes(S.filter)) S.child = S.filter;
   if (tab === 'homework') renderHomework();
   if (_tutDefs()[tab]) setTimeout(() => _tutMaybeTrigger(tab), 700);
@@ -15661,10 +15696,10 @@ function _tutDefs() {
           text: '🏪 מאגר — רשימת המוצרים הקבועים שלכם.\n🛒 קניות — הרשימה שלוקחים לסופר.\n📋 היסטוריה — סיכומי קניות קודמות.',
         },
         {
-          sel: '#poolAddWrap',
+          sel: '#poolFab',
           before: () => switchGrocerySection('pool'),
           title: 'הוספת מוצר למאגר',
-          text: 'לחצו ➕ הוסף פריט להוספת מוצר חדש.\nניתן לבחור קטגוריה וסוג יחידה — יחידות (×) או משקל (ק"ג).',
+          text: 'לחצו על ＋ כדי להוסיף מוצר חדש.\nניתן לבחור קטגוריה וסוג יחידה — יחידות (×) או משקל (ק"ג).',
         },
         {
           sel: '#grocerySec-pool .card',
