@@ -3824,6 +3824,23 @@ function fmtDateLong(str) {
   return new Date(str+'T00:00:00').toLocaleDateString(t('locale'),{weekday:'long',month:'long',day:'numeric'});
 }
 function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+// Text people wrote, escaped, with its links made tappable: "🔗 host" (the whole address on hover / long
+// press), opening in the browser. Trailing punctuation stays text; tapping a link doesn't also tap the row
+function _linkify(s) {
+  const str = String(s ?? ''), re = /\b(?:https?:\/\/|www\.)[^\s<>"]+/gi;
+  let out = '', last = 0, m;
+  while ((m = re.exec(str))) {
+    let url = m[0];
+    const trail = /[.,;:!?)\]}'"״׳]+$/.exec(url);
+    if (trail && !(trail[0].startsWith(')') && url.includes('('))) url = url.slice(0, -trail[0].length);
+    const href = /^www\./i.test(url) ? 'https://' + url : url;
+    let host = '';
+    try { host = new URL(href).hostname.replace(/^www\./, ''); } catch (e) { continue; }
+    out += esc(str.slice(last, m.index)) + `<a class="ulink" href="${esc(href)}" target="_blank" rel="noopener noreferrer" dir="ltr" title="${esc(href)}" onclick="event.stopPropagation()">🔗 ${esc(host)}</a>`;
+    last = m.index + url.length; re.lastIndex = last;
+  }
+  return out + esc(str.slice(last));
+}
 function el(id){ return document.getElementById(id); }
 function fhSpinnerHTML(){ return `<span class="fh-spinner">${'<span></span>'.repeat(8)}</span>`; }
 
@@ -5503,7 +5520,7 @@ function renderPostCard(ev, cid) {
         <div class="post-card-top-text">
           <span class="post-card-type-badge">${eventTypeIcon(ev.type)} ${esc(eventTypeName(ev.type))}</span>${fresh ? '<span class="hw-new-tag post-new-tag">חדש</span>' : ''}
           <div class="post-card-title">${esc(ev.title)}</div>
-          ${ev.note ? `<div class="post-card-note">${esc(ev.note)}</div>` : ''}
+          ${ev.note ? `<div class="post-card-note">${_linkify(ev.note)}</div>` : ''}
         </div>
       </div>
       ${(ev.location || ev.date || ev.time) ? `<div class="post-card-info-panel">
@@ -7294,7 +7311,7 @@ function renderShoppingHistorySettings() {
   const ttl = getShoppingHistoryTtlDays();
   el('adminShoppingHistorySettings').innerHTML = `
     <div style="padding:8px 0">
-      <div style="font-size:13px;color:#4a5568;margin-bottom:8px">כמה ימים לשמור היסטוריית קניות (0 = ללא הגבלה)</div>
+      <div style="font-size:13px;color:#4a5568;margin-bottom:8px">כמה ימים לשמור היסטוריית קניות (0 = ללא הגבלה). בכל מקרה נשמרות עד ${SHOP_HISTORY_MAX} הקניות האחרונות.</div>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:nowrap">
         <input type="number" min="0" max="365" value="${ttl}" id="adminHistoryTtlInput"
           style="width:72px;text-align:center;border:1.5px solid #e2e8f0;border-radius:8px;padding:6px;font-size:14px;font-family:inherit">
@@ -9437,7 +9454,7 @@ function renderHome() {
             ${c.done?`<svg viewBox="0 0 12 12" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="2,6 5,9 10,3"/></svg>`:''}
           </div>
           <div class="task-body">
-            <div class="task-text ${c.done?'done':''}">${esc(c.text)}</div>
+            <div class="task-text ${c.done?'done':''}">${_linkify(c.text)}</div>
             ${showSub?`<div class="task-sub">${esc(c.assignee)}</div>`:''}
           </div>
           <div class="home-type-icon home-type-chore">🧹</div>
@@ -9528,7 +9545,7 @@ function renderHome() {
           return `<div class="task-row home-task-row">
             <div class="check-box ${canToggle?'':'readonly'}" ${canToggle?`onclick="${_syncedToggleCall(h)}"`:''}></div>
             <div class="task-body">
-              <div class="task-text">${esc(h.text)}</div>
+              <div class="task-text">${_linkify(h.text)}</div>
               ${parts.length ? `<div class="task-sub">${parts.join(' · ')}</div>` : ''}
             </div>
             <div class="home-type-icon">${_isMashovItem(h) ? '📘' : '📡'}</div>
@@ -9543,7 +9560,7 @@ function renderHome() {
           return `<div class="task-row home-task-row">
             <div class="check-box ${canToggle?'':'readonly'}" ${canToggle?`onclick="toggleClassHW('${h._cid}','${h.id}','${esc(h._kid)}')"`:''}></div>
             <div class="task-body">
-              <div class="task-text">${esc(h.desc)}</div>
+              <div class="task-text">${_linkify(h.desc)}</div>
               ${parts.length ? `<div class="task-sub">${parts.join(' · ')}</div>` : ''}
             </div>
             <div class="home-type-icon">🏫</div>
@@ -9553,7 +9570,7 @@ function renderHome() {
         return `<div class="task-row home-task-row">
           <div class="check-box ${canToggleHw?'':'readonly'}" ${canToggleHw?`onclick="toggleHW(${h.id})"`:''}></div>
           <div class="task-body">
-            <div class="task-text">${esc(h.desc)}</div>
+            <div class="task-text">${_linkify(h.desc)}</div>
             <div class="task-sub">${(()=>{const parts=[];if(isParent()&&h.child&&S.filter!==h.child)parts.push(esc(h.child));if(isParent()&&!h.child)parts.push('<span style="color:#d97706;font-weight:700">'+(getLang()==='he'?'ללא שיוך':'Unassigned')+'</span>');if(h.subject)parts.push(`<span style="${subjectBadgeStyle(h.subject)};padding:1px 7px;border-radius:10px;font-size:10px;font-weight:700">${esc(subjectLabel(h.subject))}</span>`);if(h.due)parts.push(fmtDate(h.due));return parts.join(' · ');})()}</div>
           </div>
           ${isParent()&&!h.child?`<button class="mgmt-add-btn" style="padding:4px 9px;font-size:13px;background:transparent;color:#9ca3af" title="${getLang()==='he'?'מחק':'Delete'}" onclick="deleteUnassignedHW(${h.id})">🗑</button>`:''}
@@ -9628,7 +9645,7 @@ function renderChores() {
           <svg viewBox="0 0 12 12"><polyline points="2,6 5,9 10,3" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </div>
         <div class="chore-body" id="choreBody_${c.id}">
-          <div class="chore-text" onclick="this.classList.toggle('expanded');event.stopPropagation()">${esc(c.text)}</div>
+          <div class="chore-text" onclick="this.classList.toggle('expanded');event.stopPropagation()">${_linkify(c.text)}</div>
           <div class="chore-meta-row">
             <span class="chore-meta${dueClass}">${whenMeta}</span><span class="chore-meta-sep">•</span><span class="chore-dot ${priDotCls}"></span><span class="chore-pri-label">${priLabel}</span>
           </div>
@@ -10312,6 +10329,7 @@ async function saveShoppingHistory() {
   } catch(e) { console.error('saveShoppingHistory error:', e); }
 }
 
+const SHOP_HISTORY_MAX = 100; // trips kept in the shopping history, whatever the period (the family document has a size limit)
 function getShoppingHistoryTtlDays() {
   return familyData?.shoppingHistoryTtlDays ?? 60;
 }
@@ -10455,7 +10473,9 @@ function renderPool() {
           <button class="chore-action-btn chore-action-edit" onclick="startEditPoolItem(${p.id})">${_ico.edit}</button>
         </div>`:''}
         <div class="pool-slide pool-clickable" onclick="addPoolItemNow(${p.id})">
+          <span class="pool-mark on" aria-label="ברשימה">✓</span>
           <div class="pool-item-name">${esc(p.name)}<span class="unit-badge">${unitLabel}</span></div>
+          <span class="pool-list-qty" role="button" aria-label="שינוי כמות" onclick="_poolQtyTap(${p.id});event.stopPropagation()">${fmtQty(qtyVal, isKg ? 'kg' : 'count')}</span>
           <div class="pool-qty-inline" onclick="event.stopPropagation()">
             <input class="qty-input${isKg?' kg':''}" type="number"
               min="${isKg?'0.001':'1'}" step="${isKg?'0.001':'1'}" value="${qtyVal}"
@@ -10474,6 +10494,7 @@ function renderPool() {
         <button class="chore-action-btn chore-action-edit" onclick="startEditPoolItem(${p.id})">${_ico.edit}</button>
       </div>`:''}
       <div class="pool-slide pool-clickable" onclick="addPoolItemNow(${p.id})">
+        <span class="pool-mark" aria-label="הוספה לרשימה">+</span>
         <div class="pool-item-name">${esc(p.name)}<span class="unit-badge">${unitLabel}</span></div>
         ${ed?`<div class="pool-3dot" id="pool3dot_${p.id}"><button class="chore-3dot-btn" onclick="_pool3dotToggle(${p.id});event.stopPropagation()">${threeDotSVG}</button></div>`:''}
       </div>
@@ -10625,6 +10646,12 @@ function setPoolQtyActive(poolId) {
   if (cur) cur.classList.add('qty-active');
 }
 
+// Tapping the quantity on a listed pool item: its quantity box opens, selected for typing
+function _poolQtyTap(poolId) {
+  setPoolQtyActive(poolId);
+  const inp = document.querySelector(`[data-pool-id="${poolId}"] .pool-qty-inline .qty-input`);
+  if (inp) { inp.focus(); inp.select(); }
+}
 let _poolQtySaveTimer = null;
 function updatePoolQty(poolId, rawValue) {
   const pool = S.groceryPool.find(p => p.id === poolId);
@@ -10635,6 +10662,8 @@ function updatePoolQty(poolId, rawValue) {
   const listItem = S.shoppingList.find(x => x.poolId === poolId);
   if (listItem) { listItem.qty = qty; listItem.requestedQty = qty; }
   pool.lastQty = qty;
+  const pill = document.querySelector(`[data-pool-id="${poolId}"] .pool-list-qty`); // the quantity shown on the row
+  if (pill) pill.textContent = fmtQty(qty, isKg ? 'kg' : 'count');
   // Update the qty badge in the shopping list without a full re-render
   clearTimeout(_poolQtySaveTimer);
   _poolQtySaveTimer = setTimeout(() => { saveGrocery(); renderShoppingList(); }, 600);
@@ -10880,7 +10909,7 @@ async function doneShopping() {
         dismissed: false,
       });
   } catch(e) { console.error('doneShopping notif:', e); }
-  // Save to history (keep last 50 sessions, most recent first)
+  // Save to history (most recent first): the trips of the admin's period (0 = no limit), up to SHOP_HISTORY_MAX
   const entry = {
     id: Date.now(),
     ts: Date.now(),
@@ -10908,8 +10937,9 @@ async function doneShopping() {
     const paid = await _askPaid(est, entry.bought.length - priced.length);
     if (paid != null) entry.paid = paid;
   }
-  const ttlCutoff = Date.now() - getShoppingHistoryTtlDays() * 24 * 60 * 60 * 1000;
-  S.shoppingHistory = [entry, ...S.shoppingHistory.filter(e => e.ts >= ttlCutoff)].slice(0, 50);
+  const ttlDays = getShoppingHistoryTtlDays();
+  const ttlCutoff = ttlDays > 0 ? Date.now() - ttlDays * 24 * 60 * 60 * 1000 : 0; // 0 days = keep them all (it used to drop every earlier trip)
+  S.shoppingHistory = [entry, ...S.shoppingHistory.filter(e => e.ts >= ttlCutoff)].slice(0, SHOP_HISTORY_MAX);
   _logPurchases(entry);
   if (familyData?.smartFillSkip?.length) _saveSmartSkip([]); // the smart fill may offer them again
   S.shoppingList = [];
@@ -13055,7 +13085,7 @@ function renderHomework(){
               ${canToggle
                 ? `<div class="check-box${isDone?' done':''}" onclick="${_syncedToggleCall(h)}"></div>`
                 : `<span class="hw-webtop-icon">${_isMashovItem(h)?'📘':'📡'}</span>`}
-              <div class="hw-desc-text${isDone?' done':''}">${isNew?'<span class="hw-new-tag">חדש</span>':''}${esc(h.text)}</div>
+              <div class="hw-desc-text${isDone?' done':''}">${isNew?'<span class="hw-new-tag">חדש</span>':''}${_linkify(h.text)}</div>
               ${h.subject?`<span class="badge" style="${webtopSubjectStyle(h.subject)}">${esc(h.subject)}</span>`:''}
             </div>
             ${h.context?`<div class="hw-webtop-context">${esc(h.context)}</div>`:''}
@@ -13089,7 +13119,7 @@ function renderHomework(){
           <div class="hw-head">
             <div class="check-box ${myDone?'done':''} ${can&&!myDone?'':'readonly'}" ${can&&!myDone?`onclick="toggleClassHW('${classCid}','${h.id}')"`:''}>
             </div>
-            <div class="hw-desc-text ${myDone?'done':''}">${esc(h.desc)}</div>
+            <div class="hw-desc-text ${myDone?'done':''}">${_linkify(h.desc)}</div>
             ${doneCount>0?`<span class="hw-done-count">${doneCount}/${totalInClass||1}</span>`:''}
             ${_hwSubjectCol(h)}
             ${canDelete?`<button class="del-btn" onclick="deleteClassHW('${classCid}','${h.id}')">${_ico.x}</button>`:''}
@@ -13123,7 +13153,7 @@ function renderHomework(){
       <div class="hw-head">
         <div class="check-box ${can?'':'readonly'}" ${can?`onclick="toggleHW(${h.id})"`:''}>
         </div>
-        <div class="hw-desc-text">${esc(h.desc)}</div>
+        <div class="hw-desc-text">${_linkify(h.desc)}</div>
         ${_hwSubjectCol(h)}
         ${isParent()?`<button class="del-btn" onclick="deleteHW(${h.id})">${_ico.x}</button>`:''}</div>
       ${h.due?`<div class="hw-due">${t('hwDueLabel',fmtDate(h.due))}</div>`:''}</div>`;
@@ -13264,7 +13294,7 @@ function hwHistListHTML(filtered) {
       return `
     <div class="hw-hist-item">
       <span class="hw-class-badge" title="${_isMashovItem(h) ? 'משו״ב' : 'Webtop'}">${_isMashovItem(h) ? '📘' : '📡'}</span>
-      <div class="hw-hist-desc">${esc(h.desc)}</div>
+      <div class="hw-hist-desc">${_linkify(h.desc)}</div>
       ${h.subject ? `<span class="badge" style="${webtopSubjectStyle(h.subject)}">${esc(h.subject)}</span>` : ''}
       <span class="hw-hist-ts">${when}</span>
       ${canUndo ? `<button class="del-btn" title="בטל סימון" onclick="${_syncedToggleCall(h)}">${_ico.undo}</button>` : ''}
@@ -13273,7 +13303,7 @@ function hwHistListHTML(filtered) {
     return `
     <div class="hw-hist-item" data-hw-id="${h.id}">
       ${h._isClass?`<span class="hw-class-badge">כיתה</span>`:''}
-      <div class="hw-hist-desc">${esc(h.desc)}</div>
+      <div class="hw-hist-desc">${_linkify(h.desc)}</div>
       <span class="badge" style="${subjectBadgeStyle(h.subject)}">${esc(subjectLabel(h.subject))}</span>
       <span class="hw-hist-ts">${fmtDoneAt(h._doneAt)}</span>
       ${isParent()&&!h._isClass?`<button class="del-btn" title="בטל סימון" onclick="toggleHW(${h.id})">${_ico.undo}</button>`:''}
@@ -15307,14 +15337,14 @@ function _renderGuestShare(token, share) {
     const items = share.items || [], steps = share.steps || [];
     h += `<div class="card list-items-card"><div class="list-section-hdr">🧂 מצרכים</div>
       ${items.length ? items.map(it => `<div class="list-item">
-        <span class="list-item-name">${esc(it.name)}</span>
+        <span class="list-item-name">${_linkify(it.name)}</span>
         ${it.amount ? `<span class="list-item-qty">${esc(it.amount)}${it.unit?' '+esc(it.unit):''}</span>` : ''}
       </div>`).join('') : `<div class="list-empty-hint">אין מצרכים</div>`}
     </div>`;
     if (steps.length) h += `<div class="card list-items-card"><div class="list-section-hdr">📝 שלבי הכנה</div>
       ${steps.map((st, i) => `<div class="list-step">
         <div class="list-step-num">${i+1}</div>
-        <span class="list-step-text">${esc(st.text)}</span>
+        <span class="list-step-text">${_linkify(st.text)}</span>
       </div>`).join('')}
     </div>`;
   } else {
@@ -15330,7 +15360,7 @@ function _renderGuestShare(token, share) {
     if (!isClaim && (undone.length || !done.length)) h += `<div class="card list-items-card">
       ${undone.length ? undone.map(it => `<div class="list-item${it._pending ? ' guest-item-pending' : ''}">
         ${checkBtn(it, false)}
-        <span class="list-item-name">${esc(it.name)}</span>
+        <span class="list-item-name">${_linkify(it.name)}</span>
         ${it.qty ? `<span class="list-item-qty">${esc(it.qty)}</span>` : ''}
         ${canEdit ? _guestEditBtn(token, it) : ''}
       </div>`).join('') : `<div class="list-empty-hint">הרשימה ריקה</div>`}
@@ -15339,7 +15369,7 @@ function _renderGuestShare(token, share) {
       <div class="list-section-hdr">✓ ${done.length} הושלם</div>
       ${done.map(it => `<div class="list-item list-item-done">
         ${checkBtn(it, true)}
-        <span class="list-item-name">${esc(it.name)}</span>
+        <span class="list-item-name">${_linkify(it.name)}</span>
         ${it.qty ? `<span class="list-item-qty">${esc(it.qty)}</span>` : ''}
         ${_checkerBadge(checkerName(it))}
         ${canEdit ? _guestEditBtn(token, it) : ''}
@@ -15440,11 +15470,11 @@ function _guestClaimHtml(token, share) {
   const editBtn = it => _guestCanEdit(share) ? _guestEditBtn(token, it) : '';
   const row = it => {
     const qty = it.qty ? `<span class="list-item-qty">${esc(it.qty)}</span>` : '';
-    if (it._pending) return `<div class="list-item guest-item-pending"><span class="list-item-name">${esc(it.name)}</span>${qty}</div>`;
-    if (!it.done) return `<div class="list-item"><span class="list-item-name">${esc(it.name)}</span>${qty}
+    if (it._pending) return `<div class="list-item guest-item-pending"><span class="list-item-name">${_linkify(it.name)}</span>${qty}</div>`;
+    if (!it.done) return `<div class="list-item"><span class="list-item-name">${_linkify(it.name)}</span>${qty}
       <button class="claim-btn" onclick="guestToggleItem('${token}','${it.id}')">🙋 אני אביא</button>${editBtn(it)}</div>`;
     const isMine = isMineItem(it);
-    return `<div class="list-item list-item-done"><span class="list-item-name">${esc(it.name)}</span>${qty}
+    return `<div class="list-item list-item-done"><span class="list-item-name">${_linkify(it.name)}</span>${qty}
       ${_checkerBadge(it.checkedBy, it.checkedById, isMine ? it.checkedBy + ' (אני)' : null)}
       ${isMine ? `<button class="claim-x" title="ביטול" onclick="guestToggleItem('${token}','${it.id}')">×</button>` : ''}${editBtn(it)}</div>`;
   };
@@ -16980,7 +17010,7 @@ function _doneSectionHtml(listId, done, canEdit, label) {
         ${!canEdit ? `<button class="list-check-btn checked" onclick="listToggleItem('${listId}','${it.id}')">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="2.5 8 6 11.5 13.5 4.5"/></svg>
         </button>` : `<div style="width:28px;flex-shrink:0"></div>`}
-        <span class="list-item-name">${esc(it.name)}</span>
+        <span class="list-item-name">${_linkify(it.name)}</span>
         ${it.qty ? `<span class="list-item-qty">${esc(it.qty)}</span>` : ''}
         ${_checkerBadge(it.checkedBy, it.checkedById)}
         ${canEdit ? `<button class="list-item-del" onclick="listDeleteItem('${listId}','${it.id}')">×</button>` : ''}
