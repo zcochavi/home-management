@@ -2967,3 +2967,30 @@ html[dir="ltr"] .chore-fab-wrap { align-items: flex-end; }
 .pool-add-note.warn { color: #b45309; }
 .pool-add-more { background: var(--primary-50); color: var(--primary-600); }
 .pool-add-cancel { display: block; margin: 10px auto 0; font-family: inherit; font-size: 14px; font-weight: 600; color: var(--gray-500); background: none; border: none; cursor: pointer; padding: 4px 12px; }
+/* Long words and links in what people write (a homework link…) wrap instead of widening the page */
+.task-text, .task-sub, .hw-desc-text, .hw-hist-desc, .list-item-name, .list-step-text, .list-tile-name,
+.post-card-title, .post-card-note, .home-event-title, .pending-event-title, .slist-item-name, .cart-item-name,
+.pool-item-name, .gitem-name, .task-body { overflow-wrap: anywhere; min-width: 0; }
+/* and the page never scrolls sideways (clip, not hidden: sticky headers keep working) */
+html, body { overflow-x: clip; }
+
+/* Links in what people wrote (homework, tasks, lists…): a short tappable "🔗 host" */
+.ulink { color: var(--primary-600); font-weight: 600; text-decoration: none; background: var(--primary-50); border-radius: 6px; padding: 0 5px; white-space: nowrap; unicode-bidi: isolate; display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.ulink:active { opacity: .7; }
+.done .ulink, .list-item-done .ulink { opacity: .6; }
+
+/* Pool: which items are on the list, at a glance — a round mark (empty + / filled ✓), a stronger
+   row with an accent bar on its start edge, and the quantity on the list */
+.pool-mark { flex-shrink: 0; width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 800; line-height: 1; border: 1.5px solid var(--gray-300, #d1d5db); color: var(--gray-400); background: var(--surface); box-sizing: border-box; }
+.pool-mark.on { border-color: var(--primary-500); background: var(--primary-500); color: #fff; font-size: 13px; }
+.pool-item-in-list { background: var(--primary-100); }
+.pool-item-in-list > .pool-slide { box-shadow: inset -4px 0 0 var(--primary-500); }
+html[dir="ltr"] .pool-item-in-list > .pool-slide { box-shadow: inset 4px 0 0 var(--primary-500); }
+.pool-item-in-list .pool-item-name { color: var(--primary-700); font-weight: 700; }
+.pool-list-qty { flex-shrink: 0; font-size: 12px; font-weight: 700; color: var(--primary-700); background: var(--surface); border-radius: var(--r-pill); padding: 2px 8px; }
+.pool-item-in-list.qty-active .pool-list-qty { display: none; } /* the quantity box shows instead */
+@media (hover: hover) { .pool-item-in-list:hover .pool-list-qty { display: none; } }
+.pool-in-cart-check { width: 24px; text-align: center; }
+
+.pool-list-qty { cursor: pointer; border: 1.5px solid transparent; }
+.pool-list-qty:active { border-color: var(--primary-500); }
