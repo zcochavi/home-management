@@ -7294,7 +7294,7 @@ function renderShoppingHistorySettings() {
   const ttl = getShoppingHistoryTtlDays();
   el('adminShoppingHistorySettings').innerHTML = `
     <div style="padding:8px 0">
-      <div style="font-size:13px;color:#4a5568;margin-bottom:8px">כמה ימים לשמור היסטוריית קניות (0 = ללא הגבלה)</div>
+      <div style="font-size:13px;color:#4a5568;margin-bottom:8px">כמה ימים לשמור היסטוריית קניות (0 = ללא הגבלה). בכל מקרה נשמרות עד ${SHOP_HISTORY_MAX} הקניות האחרונות.</div>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:nowrap">
         <input type="number" min="0" max="365" value="${ttl}" id="adminHistoryTtlInput"
           style="width:72px;text-align:center;border:1.5px solid #e2e8f0;border-radius:8px;padding:6px;font-size:14px;font-family:inherit">
@@ -10312,6 +10312,7 @@ async function saveShoppingHistory() {
   } catch(e) { console.error('saveShoppingHistory error:', e); }
 }
 
+const SHOP_HISTORY_MAX = 100; // trips kept in the shopping history, whatever the period (the family document has a size limit)
 function getShoppingHistoryTtlDays() {
   return familyData?.shoppingHistoryTtlDays ?? 60;
 }
@@ -10880,7 +10881,7 @@ async function doneShopping() {
         dismissed: false,
       });
   } catch(e) { console.error('doneShopping notif:', e); }
-  // Save to history (keep last 50 sessions, most recent first)
+  // Save to history (most recent first): the trips of the admin's period (0 = no limit), up to SHOP_HISTORY_MAX
   const entry = {
     id: Date.now(),
     ts: Date.now(),
@@ -10908,8 +10909,9 @@ async function doneShopping() {
     const paid = await _askPaid(est, entry.bought.length - priced.length);
     if (paid != null) entry.paid = paid;
   }
-  const ttlCutoff = Date.now() - getShoppingHistoryTtlDays() * 24 * 60 * 60 * 1000;
-  S.shoppingHistory = [entry, ...S.shoppingHistory.filter(e => e.ts >= ttlCutoff)].slice(0, 50);
+  const ttlDays = getShoppingHistoryTtlDays();
+  const ttlCutoff = ttlDays > 0 ? Date.now() - ttlDays * 24 * 60 * 60 * 1000 : 0; // 0 days = keep them all (it used to drop every earlier trip)
+  S.shoppingHistory = [entry, ...S.shoppingHistory.filter(e => e.ts >= ttlCutoff)].slice(0, SHOP_HISTORY_MAX);
   _logPurchases(entry);
   if (familyData?.smartFillSkip?.length) _saveSmartSkip([]); // the smart fill may offer them again
   S.shoppingList = [];
