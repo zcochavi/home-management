@@ -2991,3 +2991,6 @@ html[dir="ltr"] .pool-item-in-list > .pool-slide { box-shadow: inset 4px 0 0 var
 .pool-item-in-list.qty-active .pool-list-qty { display: none; } /* the quantity box shows instead */
 @media (hover: hover) { .pool-item-in-list:hover .pool-list-qty { display: none; } }
 .pool-in-cart-check { width: 24px; text-align: center; }
+
+.pool-list-qty { cursor: pointer; border: 1.5px solid transparent; }
+.pool-list-qty:active { border-color: var(--primary-500); }

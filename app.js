@@ -10475,7 +10475,7 @@ function renderPool() {
         <div class="pool-slide pool-clickable" onclick="addPoolItemNow(${p.id})">
           <span class="pool-mark on" aria-label="ברשימה">✓</span>
           <div class="pool-item-name">${esc(p.name)}<span class="unit-badge">${unitLabel}</span></div>
-          <span class="pool-list-qty">${fmtQty(qtyVal, isKg ? 'kg' : 'count')}</span>
+          <span class="pool-list-qty" role="button" aria-label="שינוי כמות" onclick="_poolQtyTap(${p.id});event.stopPropagation()">${fmtQty(qtyVal, isKg ? 'kg' : 'count')}</span>
           <div class="pool-qty-inline" onclick="event.stopPropagation()">
             <input class="qty-input${isKg?' kg':''}" type="number"
               min="${isKg?'0.001':'1'}" step="${isKg?'0.001':'1'}" value="${qtyVal}"
@@ -10646,6 +10646,12 @@ function setPoolQtyActive(poolId) {
   if (cur) cur.classList.add('qty-active');
 }
 
+// Tapping the quantity on a listed pool item: its quantity box opens, selected for typing
+function _poolQtyTap(poolId) {
+  setPoolQtyActive(poolId);
+  const inp = document.querySelector(`[data-pool-id="${poolId}"] .pool-qty-inline .qty-input`);
+  if (inp) { inp.focus(); inp.select(); }
+}
 let _poolQtySaveTimer = null;
 function updatePoolQty(poolId, rawValue) {
   const pool = S.groceryPool.find(p => p.id === poolId);
@@ -10656,6 +10662,8 @@ function updatePoolQty(poolId, rawValue) {
   const listItem = S.shoppingList.find(x => x.poolId === poolId);
   if (listItem) { listItem.qty = qty; listItem.requestedQty = qty; }
   pool.lastQty = qty;
+  const pill = document.querySelector(`[data-pool-id="${poolId}"] .pool-list-qty`); // the quantity shown on the row
+  if (pill) pill.textContent = fmtQty(qty, isKg ? 'kg' : 'count');
   // Update the qty badge in the shopping list without a full re-render
   clearTimeout(_poolQtySaveTimer);
   _poolQtySaveTimer = setTimeout(() => { saveGrocery(); renderShoppingList(); }, 600);
