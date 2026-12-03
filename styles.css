@@ -2973,3 +2973,8 @@ html[dir="ltr"] .chore-fab-wrap { align-items: flex-end; }
 .pool-item-name, .gitem-name, .task-body { overflow-wrap: anywhere; min-width: 0; }
 /* and the page never scrolls sideways (clip, not hidden: sticky headers keep working) */
 html, body { overflow-x: clip; }
+
+/* Links in what people wrote (homework, tasks, lists…): a short tappable "🔗 host" */
+.ulink { color: var(--primary-600); font-weight: 600; text-decoration: none; background: var(--primary-50); border-radius: 6px; padding: 0 5px; white-space: nowrap; unicode-bidi: isolate; display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.ulink:active { opacity: .7; }
+.done .ulink, .list-item-done .ulink { opacity: .6; }
