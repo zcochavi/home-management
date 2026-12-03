@@ -2967,3 +2967,9 @@ html[dir="ltr"] .chore-fab-wrap { align-items: flex-end; }
 .pool-add-note.warn { color: #b45309; }
 .pool-add-more { background: var(--primary-50); color: var(--primary-600); }
 .pool-add-cancel { display: block; margin: 10px auto 0; font-family: inherit; font-size: 14px; font-weight: 600; color: var(--gray-500); background: none; border: none; cursor: pointer; padding: 4px 12px; }
+/* Long words and links in what people write (a homework link…) wrap instead of widening the page */
+.task-text, .task-sub, .hw-desc-text, .hw-hist-desc, .list-item-name, .list-step-text, .list-tile-name,
+.post-card-title, .post-card-note, .home-event-title, .pending-event-title, .slist-item-name, .cart-item-name,
+.pool-item-name, .gitem-name, .task-body { overflow-wrap: anywhere; min-width: 0; }
+/* and the page never scrolls sideways (clip, not hidden: sticky headers keep working) */
+html, body { overflow-x: clip; }
