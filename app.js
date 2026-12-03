@@ -10473,7 +10473,9 @@ function renderPool() {
           <button class="chore-action-btn chore-action-edit" onclick="startEditPoolItem(${p.id})">${_ico.edit}</button>
         </div>`:''}
         <div class="pool-slide pool-clickable" onclick="addPoolItemNow(${p.id})">
+          <span class="pool-mark on" aria-label="ברשימה">✓</span>
           <div class="pool-item-name">${esc(p.name)}<span class="unit-badge">${unitLabel}</span></div>
+          <span class="pool-list-qty">${fmtQty(qtyVal, isKg ? 'kg' : 'count')}</span>
           <div class="pool-qty-inline" onclick="event.stopPropagation()">
             <input class="qty-input${isKg?' kg':''}" type="number"
               min="${isKg?'0.001':'1'}" step="${isKg?'0.001':'1'}" value="${qtyVal}"
@@ -10492,6 +10494,7 @@ function renderPool() {
         <button class="chore-action-btn chore-action-edit" onclick="startEditPoolItem(${p.id})">${_ico.edit}</button>
       </div>`:''}
       <div class="pool-slide pool-clickable" onclick="addPoolItemNow(${p.id})">
+        <span class="pool-mark" aria-label="הוספה לרשימה">+</span>
         <div class="pool-item-name">${esc(p.name)}<span class="unit-badge">${unitLabel}</span></div>
         ${ed?`<div class="pool-3dot" id="pool3dot_${p.id}"><button class="chore-3dot-btn" onclick="_pool3dotToggle(${p.id});event.stopPropagation()">${threeDotSVG}</button></div>`:''}
       </div>
