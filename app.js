@@ -17621,3 +17621,24 @@ function _enhanceDateInput(inp) {
   };
   if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
 })();
+
+// iPhone Safari / home-screen app: after the keyboard closes, bars pinned to the bottom (the tab bar,
+// "סיימתי לקנות", the floating buttons) can stay stuck where the keyboard's top was, mid-screen.
+// While the keyboard is up they're hidden; when it closes they come back laid out afresh, at the bottom.
+(function _kbWatch() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const typing = () => { const a = document.activeElement; return !!a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) && !/^(checkbox|radio|button|submit|range|file|color)$/.test(a.type || ''); };
+  let open = false;
+  const update = () => {
+    const now = window.innerHeight - vv.height > 120 && typing();
+    if (now === open) return;
+    open = now;
+    document.documentElement.classList.toggle('kb-open', now);
+    if (!now) requestAnimationFrame(() => window.scrollTo(window.scrollX, window.scrollY)); // settles the page under the bars
+  };
+  vv.addEventListener('resize', update);
+  vv.addEventListener('scroll', update);
+  document.addEventListener('focusout', () => setTimeout(update, 350));
+  document.addEventListener('focusin', () => setTimeout(update, 350));
+})();

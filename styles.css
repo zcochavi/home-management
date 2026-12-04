@@ -2995,3 +2995,5 @@ html[dir="ltr"] .pool-item-in-list > .pool-slide { box-shadow: inset 4px 0 0 var
 
 .pool-list-qty { cursor: pointer; border: 1.5px solid transparent; }
 .pool-list-qty:active { border-color: var(--primary-500); }
+/* the keyboard is up (iPhone): bottom bars out of the way; shown again, re-laid out, when it closes */
+html.kb-open .tab-bar, html.kb-open .done-shopping-sticky, html.kb-open .chore-fab-wrap, html.kb-open .scroll-top-fab { display: none !important; }
