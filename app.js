@@ -11637,7 +11637,7 @@ async function openGpCompare() {
     <div class="gp-sheet-h">השוואה בין סניפים</div>
     <div class="gp-sheet-sub" id="gpCmpSub">${items.length} פריטים ברשימה · מחפש סניפים בעיר…</div>
     <div id="gpCmpList" class="gp-cmp-list"><div class="gp-muted gp-center">טוען…</div></div>
-    <div class="gp-sheet-note">מחירים לפי הקובץ היומי של כל סניף. מוצר שלא נמצא בסניף מחושב לפי המחיר אצלכם, ומוצר שנמצא לפי שם מסומן — ייתכן שזה לא בדיוק אותו מוצר.</div>
+    <div class="gp-sheet-note">מחירים לפי הקובץ היומי של כל סניף. מוצר שלא נמצא בסניף מחושב לפי המחיר אצלכם, ומוצר שלא נמצא לפי ברקוד אלא לפי שם מסומן „מוצר דומה” — ייתכן שזה לא בדיוק אותו מוצר. ליד כל פריט — כמה הוא זול או יקר יותר מהסניף שלכם.</div>
     <div class="gp-sheet-btns"><button class="gp-btn2" onclick="openGpCompareSettings()">⚙️ הסניפים להשוואה</button><button class="gp-btn" onclick="_gpCloseSheet()">סגירה</button></div>`);
   try {
     const own = cfg.compare?.mode === 'mine' && cfg.compare.stores?.length ? cfg.compare.stores : null;
@@ -11703,8 +11703,9 @@ function _gpRenderCmp() {
     const right = !r ? '<span class="gp-muted">…</span>' : r.error ? '<span class="gp-muted">לא זמין</span>'
       : `<b>${_gpMoney(r.total)}</b>${Math.abs(diff) >= 0.5 ? `<span class="gp-delta ${diff > 0 ? 'up' : 'down'}" dir="ltr">${diff > 0 ? '+' : '−'}${_gpMoney(Math.abs(diff))}</span>` : ''}`;
     const detail = open && r && !r.error ? `<div class="gp-cmp-detail">${_gpCmp.items.map((o, i) => { const l = r.lines[i];
-        return `<div class="gp-cmp-item"><span>${esc(o.x.name)}${l.m ? `<small>${esc(l.m.name)}${l.how === 'name' ? ' · <em>לפי שם</em>' : ''}</small>` : `<small class="gp-muted">${l.fallback ? 'לא נמצא — לפי המחיר אצלכם' : 'לא נמצא'}</small>`}</span>
-          <b class="${l.m ? '' : 'gp-muted'}">${l.cost != null ? _gpMoney(l.cost) : '—'}</b></div>`; }).join('')}
+        const ml = mine && !isMine ? mine.lines[i] : null, d = l.m && ml?.m && l.cost != null && ml.cost != null ? l.cost - ml.cost : 0;
+        return `<div class="gp-cmp-item"><span>${esc(o.x.name)}${l.m ? `<small>${esc(l.m.name)}${l.how === 'name' ? ' · <em title="לא נמצא לפי ברקוד — זה מוצר בשם דומה">מוצר דומה</em>' : ''}</small>` : `<small class="gp-muted">${l.fallback ? 'לא נמצא — לפי המחיר אצלכם' : 'לא נמצא'}</small>`}</span>
+          <span class="gp-cmp-price"><b class="${l.m ? '' : 'gp-muted'}">${l.cost != null ? _gpMoney(l.cost) : '—'}</b>${Math.abs(d) >= 0.05 ? `<span class="gp-delta ${d > 0 ? 'up' : 'down'}" dir="ltr">${d > 0 ? '+' : '−'}${_gpMoney(Math.abs(d))}</span>` : ''}</span></div>`; }).join('')}
         ${!isMine ? `<button class="gp-btn gp-cmp-switch" onclick="_gpCmpSwitch('${esc(st.chain)}','${esc(st.id)}')">לעבור לסניף הזה</button>` : ''}</div>` : '';
     return `<div class="gp-cmp-row-wrap${isMine ? ' mine' : ''}${open ? ' open' : ''}">
       <button class="gp-cmp-store" onclick="_gpCmpToggle('${esc(k)}')" ${!r || r.error ? 'disabled' : ''}>

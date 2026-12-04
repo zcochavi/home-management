@@ -2831,9 +2831,10 @@ html[dir="ltr"] .chore-fab-wrap { align-items: flex-end; }
 .gp-tag-mine { color: var(--primary-700); background: var(--primary-100); }
 .gp-cmp-detail { padding: 0 12px 12px; border-top: 1px solid var(--gray-100); }
 .gp-cmp-item { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--gray-100); font-size: 13px; color: var(--gray-700); }
-.gp-cmp-item span { display: flex; flex-direction: column; min-width: 0; }
+.gp-cmp-item > span { display: flex; flex-direction: column; min-width: 0; }
 .gp-cmp-item small { font-size: 11px; color: var(--gray-500); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gp-cmp-item em { font-style: normal; color: #b45309; }
+.gp-cmp-item .gp-cmp-price { flex: none; align-items: flex-end; gap: 2px; }
 .gp-cmp-switch { width: 100%; margin-top: 10px; }
 /* "How much was it?" after done shopping */
 .gp-paid .cmodal-msg { margin-bottom: 10px; }
