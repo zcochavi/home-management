@@ -12010,19 +12010,45 @@ function _plFromRaw(raw) {
   Object.values(byTs).sort((a, b) => a.ts - b.ts).forEach(t => _plAdd(log, t));
   return log;
 }
+// The database takes no arrays inside arrays: prices are kept there as {t, p, c} (time, price, chain).
+// (Saved as [[t, p, c]…] from 27 Nov 2026, every save failed, and trips since then weren't counted —
+// _plCatchUp counts them again from the shopping history.)
+function _plToDb(log) {
+  const items = {};
+  Object.entries(log.items || {}).forEach(([k, it]) => {
+    items[k] = it.prices ? { ...it, prices: it.prices.map(p => Array.isArray(p) ? { t: p[0], p: p[1], c: p[2] || '' } : p) } : it;
+  });
+  return { ...log, items };
+}
+function _plFromDb(d) {
+  Object.values(d.items || {}).forEach(it => {
+    if (it.prices) it.prices = it.prices.map(p => Array.isArray(p) ? p : [p.t, p.p, p.c || '']);
+  });
+  return d;
+}
+const _plSave = log => _plRef().set(_plToDb(log));
+// Trips in the shopping history the statistics haven't counted (a save that failed, or another
+// device's trip on a log loaded earlier) → counted now, oldest first. True when any was.
+function _plCatchUp(log) {
+  const last = log.trips.last || 0;
+  const missing = (S.shoppingHistory || []).filter(t => t.ts > last).sort((a, b) => a.ts - b.ts);
+  missing.forEach(t => _plAdd(log, t));
+  return missing.length > 0;
+}
 async function _loadPurchaseLog() {
   if (_purchaseLog) return _purchaseLog;
   if (_purchaseLogLoading) return _purchaseLogLoading;
   _purchaseLogLoading = (async () => {
     let log = null, d = null;
     try { d = (await _plRef().get()).data(); } catch (e) { console.warn('[insights] load:', e.message); }
-    if (d?.v === 2) log = d;
-    else if (d && Array.isArray(d.trips)) { log = _plFromRaw(d); _plRef().set(log).catch(() => {}); }
+    if (d?.v === 2) log = _plFromDb(d);
+    else if (d && Array.isArray(d.trips)) { log = _plFromRaw(d); _plSave(log).catch(() => {}); }
     else { // first time: start from the shopping history (prices included)
       log = { ..._plEmpty(), pricesFrom: Date.now() };
       [...(S.shoppingHistory || [])].sort((a, b) => a.ts - b.ts).forEach(t => _plAdd(log, t));
-      _plRef().set(log).catch(() => {});
+      _plSave(log).catch(() => {});
     }
+    if (_plCatchUp(log)) _plSave(log).catch(e => console.warn('[insights] catch up:', e.message));
     // Once: prices from trips the log counted before it kept prices (shopping history has them)
     if (!log.pricesFrom) {
       log.pricesFrom = Date.now();
@@ -12045,7 +12071,7 @@ async function _loadPurchaseLog() {
           T.spendTrips = { ...(T.spendTrips || {}), [ym]: ((T.spendTrips || {})[ym] || 0) + 1 };
         }
       });
-      _plRef().set(log).catch(() => {});
+      _plSave(log).catch(() => {});
     }
     _purchaseLog = log;
     _purchaseLogLoading = null;
@@ -12056,8 +12082,9 @@ async function _loadPurchaseLog() {
 async function _logPurchases(trip) {
   try {
     const log = await _loadPurchaseLog();
+    _plCatchUp(log); // other devices' trips since this log was loaded
     _plAdd(log, trip);
-    await _plRef().set(log);
+    await _plSave(log);
   } catch (e) { console.warn('[insights] save:', e.message); }
 }
 const _median = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
