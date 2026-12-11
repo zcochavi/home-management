@@ -7090,8 +7090,10 @@ function renderMaintenanceTools() {
     </div>
     <div class="card" style="margin-bottom:12px;padding:12px">
       <div style="font-weight:700;font-size:14px;margin-bottom:8px">🔀 איחוד בתי ספר כפולים</div>
-      <div style="font-size:13px;color:#4a5568;margin-bottom:10px">שני שמות לאותו בית ספר (למשל "אריק אינשטיין" / "אריק איינשטיין"): השם השני יוסר, הילדים הרשומים בו יעברו לשם שנשאר, והרשימה הרשמית לא תחזיר אותו.</div>
+      <div style="font-size:13px;color:#4a5568;margin-bottom:10px">שני שמות לאותו בית ספר (למשל "אריק אינשטיין" / "אריק איינשטיין"): השם השני יוסר, הילדים הרשומים בו יעברו לשם שנשאר — עם ההודעות, שיעורי הבית, מערכת השעות ותפקידי הוועד של הכיתות — והרשימה הרשמית לא תחזיר אותו. לפני האיחוד תוצג תצוגה מקדימה.</div>
       <input class="auth-input" id="mergeSchoolCity" placeholder="עיר" style="margin-bottom:8px;text-align:right">
+      <button class="admin-btn" onclick="adminFindSchoolDups()" style="width:100%;padding:8px;font-size:13px;margin-bottom:8px">🔍 חיפוש שמות כפולים בעיר</button>
+      <div id="mergeSchoolDups" style="font-size:12px;margin-bottom:8px"></div>
       <input class="auth-input" id="mergeSchoolKeep" placeholder="השם שנשאר" style="margin-bottom:8px;text-align:right">
       <input class="auth-input" id="mergeSchoolMerge" placeholder="השם שיוסר" style="margin-bottom:8px;text-align:right">
       <button class="admin-btn" id="mergeSchoolBtn" onclick="adminMergeSchools()" style="width:100%;padding:9px;font-size:13px">איחוד ◀</button>
@@ -7217,17 +7219,49 @@ async function adminMergeSchools() {
   const city = el('mergeSchoolCity').value.trim(), keep = el('mergeSchoolKeep').value.trim(), merge = el('mergeSchoolMerge').value.trim();
   const res = el('mergeSchoolResult'), btn = el('mergeSchoolBtn');
   if (!city || !keep || !merge) { res.style.color = 'var(--error)'; res.textContent = 'יש להזין עיר ושני שמות'; return; }
-  if (!await _confirm(`לאחד את "${merge}" לתוך "${keep}" (${city})?\n\n"${merge}" יוסר מהרשימה, ילדים הרשומים בו יעברו ל"${keep}", ורענון רשימת משרד החינוך לא יחזיר אותו.`, { okLabel: 'איחוד' })) return;
-  btn.disabled = true; res.style.color = '#718096'; res.textContent = 'מאחד...';
+  const call = dryRun => fbFunctions.httpsCallable('adminMergeSchools', { timeout: 540000 })({ city, keep, merge, dryRun }).then(r => r.data || {});
+  btn.disabled = true; res.style.color = '#718096'; res.textContent = 'בודק מה יעבור…';
   try {
-    const r = (await fbFunctions.httpsCallable('adminMergeSchools')({ city, keep, merge })).data || {};
+    const d = await call(true);
+    res.textContent = '';
+    const lines = [
+      `${d.kidsMoved} ילדים ו-${d.classes} כיתות`,
+      `${d.posts} הודעות בכיתות · ${d.gradePosts} בשכבות · ${d.schoolPosts} בבית הספר`,
+      `${d.homework} שיעורים משותפים · ${d.syncedHomework} שיעורים מסונכרנים`,
+      d.pending ? `${d.pending} הודעות שממתינות לאישור` : '',
+      d.schedules ? `${d.schedules} מערכות שעות` : '',
+      d.committee || d.applications ? `${d.committee} תפקידי ועד · ${d.applications} בקשות לוועד` : '',
+    ].filter(Boolean);
+    if (!await _confirm(`לאחד את "${merge}" לתוך "${d.keep}" (${city})?\n\nיעברו:\n• ${lines.join('\n• ')}\n\n"${merge}" יוסר מהרשימה ורענון רשימת משרד החינוך לא יחזיר אותו. המקור נשמר כגיבוי.`, { okLabel: 'איחוד' })) return;
+    res.textContent = 'מאחד… (עשוי לקחת דקה)';
+    const r = await call(false);
     _cachedCities = null; _cachedSchools = {};
     res.style.color = '#276749';
-    res.textContent = `✓ אוחד לתוך "${r.keep}" — ${r.kidsMoved} ילדים הועברו`;
-    ['mergeSchoolMerge'].forEach(id => el(id).value = '');
+    res.textContent = `✓ אוחד לתוך "${r.keep}" — ${r.kidsMoved} ילדים, ${r.posts + r.gradePosts + r.schoolPosts} הודעות, ${r.homework + r.syncedHomework} שיעורים הועברו`;
+    el('mergeSchoolMerge').value = '';
+    el('mergeSchoolDups').innerHTML = '';
   } catch (e) {
     res.style.color = 'var(--error)'; res.textContent = 'שגיאה: ' + (e?.details?.message || e?.message || String(e));
   } finally { btn.disabled = false; }
+}
+// Names in the city that look like one school written two ways → tap one to fill the merge form
+let _schoolDups = [];
+async function adminFindSchoolDups() {
+  const city = el('mergeSchoolCity').value.trim(), box = el('mergeSchoolDups');
+  if (!city) { box.innerHTML = '<div style="color:var(--error)">יש להזין עיר</div>'; return; }
+  box.innerHTML = '<div style="color:#718096">מחפש…</div>';
+  try {
+    _schoolDups = (await fbFunctions.httpsCallable('adminFindSchoolDuplicates')({ city })).data?.pairs || [];
+    const who = x => `<b>${esc(x.name)}</b>${x.official ? ' ✓' : ''} <span style="color:#718096">(${x.classes} כיתות · ${x.kids} ילדים)</span>`;
+    box.innerHTML = _schoolDups.length ? _schoolDups.map((p, i) => `<button class="admin-dup" onclick="_pickSchoolDup(${i})">${who(p.keep)}<br>⬅ ${who(p.merge)}</button>`).join('')
+      + '<div style="color:#718096;margin-top:4px">✓ = השם ברשימה הרשמית. לחיצה ממלאת את הטופס.</div>'
+      : '<div style="color:#718096">לא נמצאו שמות כפולים בעיר הזו</div>';
+  } catch (e) { box.innerHTML = `<div style="color:var(--error)">שגיאה: ${esc(e?.message || String(e))}</div>`; }
+}
+function _pickSchoolDup(i) {
+  const p = _schoolDups[i];
+  if (!p) return;
+  el('mergeSchoolKeep').value = p.keep.name; el('mergeSchoolMerge').value = p.merge.name;
 }
 
 async function adminDeleteSchool() {

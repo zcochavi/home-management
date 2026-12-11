@@ -3010,3 +3010,7 @@ html[dir="ltr"] .pool-item-in-list > .pool-slide { box-shadow: inset 4px 0 0 var
 .pool-list-qty:active { border-color: var(--primary-500); }
 /* the keyboard is up (iPhone): bottom bars out of the way; shown again, re-laid out, when it closes */
 html.kb-open .tab-bar, html.kb-open .done-shopping-sticky, html.kb-open .chore-fab-wrap, html.kb-open .scroll-top-fab { display: none !important; }
+
+/* Admin: a pair of names that look like one school — tap to fill the merge form */
+.admin-dup { display: block; width: 100%; text-align: right; background: var(--gray-50); border: 1px solid var(--gray-200); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; font-family: inherit; font-size: 12px; line-height: 1.6; cursor: pointer; }
+.admin-dup:active { background: var(--primary-50); }
