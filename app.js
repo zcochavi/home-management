@@ -10766,6 +10766,7 @@ function renderShoppingList() {
   if (sugg) {
     if (!_purchaseLog && isParent() && S.uid) _loadPurchaseLog().then(() => { if (_purchaseLog) renderShoppingList(); });
     sugg.innerHTML = _grocerySuggestHtml();
+    _syncGrocerySuggest();
   }
   if (isParent() && _relinkLooseItems()) saveGrocery();
   const hasContent = S.shoppingList.length || S.inCart.length;
@@ -12205,8 +12206,8 @@ function _grocerySuggestHtml() {
   const regular = list.filter(x => !missedKeys.has(_plKey(x.name)));
   if (!regular.length && !missed.items.length) return '';
   const when = missed.trip ? _fmtAgo((Date.now() - missed.trip.ts) / 864e5) : '';
-  return `<div class="card gsugg-card">
-    <div class="card-title">💡 אולי שכחתם?</div>
+  return `<div class="gsugg-card" data-n="${missed.items.length + regular.length}">
+    <div class="gsugg-title">💡 אולי שכחתם?</div>
     ${missed.items.length ? `<div class="gsugg-missed">
       <div class="gsugg-missed-head">
         <div><div class="gsugg-missed-title">🛒 לא נקנו בפעם הקודמת</div><div class="gsugg-sub">בקנייה של ${esc(when)}</div></div>
@@ -12225,6 +12226,32 @@ function _grocerySuggestHtml() {
       <button class="gsugg-skip" data-key="${esc(_plKey(x.name))}" onclick="dismissSuggestedItem(this.dataset.key)" aria-label="לא הפעם">✕</button>
     </div>`).join('')}
   </div>`;
+}
+// "Maybe you forgot?" lives in a drawer under the list's title: a 💡 next to the title (with how many
+// there are) opens and closes it; no suggestions — no bulb. New ones since the last look make it glow.
+let _gsuggOpen = false;
+const _gsuggSeenKey = () => 'familyhub_grocery_sugg_seen_' + S.uid;
+function _syncGrocerySuggest() {
+  const bulb = el('gsuggBulb'), drawer = el('gsuggDrawer');
+  if (!bulb || !drawer) return;
+  const card = document.querySelector('#grocerySuggestEl .gsugg-card');
+  const n = Number(card?.dataset.n || 0);
+  if (!n) _gsuggOpen = false;
+  bulb.style.display = n ? '' : 'none';
+  el('gsuggBadge').textContent = n || '';
+  bulb.classList.toggle('open', _gsuggOpen);
+  bulb.setAttribute('aria-expanded', String(_gsuggOpen));
+  drawer.classList.toggle('open', _gsuggOpen);
+  // glow when what's suggested changed since the drawer was last opened
+  const sig = card ? [...card.querySelectorAll('[data-key],[data-name]')].map(b => b.dataset.key || b.dataset.name).sort().join('|') : '';
+  let seen = '';
+  try { seen = localStorage.getItem(_gsuggSeenKey()) || ''; } catch (e) {}
+  if (_gsuggOpen && sig) { try { localStorage.setItem(_gsuggSeenKey(), sig); } catch (e) {} seen = sig; }
+  bulb.classList.toggle('fresh', !!sig && sig !== seen);
+}
+function toggleGrocerySuggest(force) {
+  _gsuggOpen = force ?? !_gsuggOpen;
+  _syncGrocerySuggest();
 }
 // Add the last trip's missed items: one (by name) or all of them, with the quantities asked for then
 function addMissedItems(name) {
@@ -15889,10 +15916,11 @@ function _tutDefs() {
           when: () => !!_smartFillBtnHtml(),
         },
         {
-          sel: '.gsugg-card',
+          sel: '#gsuggBulb',
           title: '💡 אולי שכחתם?',
-          text: 'מוצרים שבדרך כלל כבר הייתם קונים בשלב הזה, ומה שלא הובא בקנייה הקודמת — להוספה בלחיצה, או ✕ לדלג הפעם.',
+          text: 'כשיש הצעות, מופיעה נורה ליד "רשימת קניות" עם מספר ההצעות. לחיצה עליה פותחת מוצרים שבדרך כלל כבר הייתם קונים בשלב הזה, ומה שלא הובא בקנייה הקודמת — להוספה בלחיצה, או ✕ לדלג הפעם.',
           before: () => switchGrocerySection('shopping'),
+          when: () => el('gsuggBulb')?.style.display !== 'none',
         },
         {
           sel: '.gp-invite',

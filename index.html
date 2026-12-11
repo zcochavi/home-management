@@ -883,9 +883,12 @@
 
       <!-- SHOPPING + CART combined -->
       <div id="grocerySec-shopping" style="display:none">
-        <div id="grocerySuggestEl"></div>
         <div class="card">
-          <div class="card-title" id="shoppingListTitle"></div>
+          <div class="slist-head">
+            <div class="card-title" id="shoppingListTitle"></div>
+            <button class="gsugg-bulb" id="gsuggBulb" style="display:none" onclick="toggleGrocerySuggest()" aria-label="אולי שכחתם?" aria-expanded="false" aria-controls="gsuggDrawer">💡<span class="gsugg-badge" id="gsuggBadge"></span></button>
+          </div>
+          <div class="gsugg-drawer" id="gsuggDrawer"><div class="gsugg-drawer-in"><div id="grocerySuggestEl"></div></div></div>
           <div id="shoppingListEl"></div>
         </div>
       </div>
