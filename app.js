@@ -7090,8 +7090,10 @@ function renderMaintenanceTools() {
     </div>
     <div class="card" style="margin-bottom:12px;padding:12px">
       <div style="font-weight:700;font-size:14px;margin-bottom:8px">🔀 איחוד בתי ספר כפולים</div>
-      <div style="font-size:13px;color:#4a5568;margin-bottom:10px">שני שמות לאותו בית ספר (למשל "אריק אינשטיין" / "אריק איינשטיין"): השם השני יוסר, הילדים הרשומים בו יעברו לשם שנשאר, והרשימה הרשמית לא תחזיר אותו.</div>
+      <div style="font-size:13px;color:#4a5568;margin-bottom:10px">שני שמות לאותו בית ספר (למשל "אריק אינשטיין" / "אריק איינשטיין"): השם השני יוסר, הילדים הרשומים בו יעברו לשם שנשאר — עם ההודעות, שיעורי הבית, מערכת השעות ותפקידי הוועד של הכיתות — והרשימה הרשמית לא תחזיר אותו. לפני האיחוד תוצג תצוגה מקדימה.</div>
       <input class="auth-input" id="mergeSchoolCity" placeholder="עיר" style="margin-bottom:8px;text-align:right">
+      <button class="admin-btn" onclick="adminFindSchoolDups()" style="width:100%;padding:8px;font-size:13px;margin-bottom:8px">🔍 חיפוש שמות כפולים בעיר</button>
+      <div id="mergeSchoolDups" style="font-size:12px;margin-bottom:8px"></div>
       <input class="auth-input" id="mergeSchoolKeep" placeholder="השם שנשאר" style="margin-bottom:8px;text-align:right">
       <input class="auth-input" id="mergeSchoolMerge" placeholder="השם שיוסר" style="margin-bottom:8px;text-align:right">
       <button class="admin-btn" id="mergeSchoolBtn" onclick="adminMergeSchools()" style="width:100%;padding:9px;font-size:13px">איחוד ◀</button>
@@ -7217,17 +7219,49 @@ async function adminMergeSchools() {
   const city = el('mergeSchoolCity').value.trim(), keep = el('mergeSchoolKeep').value.trim(), merge = el('mergeSchoolMerge').value.trim();
   const res = el('mergeSchoolResult'), btn = el('mergeSchoolBtn');
   if (!city || !keep || !merge) { res.style.color = 'var(--error)'; res.textContent = 'יש להזין עיר ושני שמות'; return; }
-  if (!await _confirm(`לאחד את "${merge}" לתוך "${keep}" (${city})?\n\n"${merge}" יוסר מהרשימה, ילדים הרשומים בו יעברו ל"${keep}", ורענון רשימת משרד החינוך לא יחזיר אותו.`, { okLabel: 'איחוד' })) return;
-  btn.disabled = true; res.style.color = '#718096'; res.textContent = 'מאחד...';
+  const call = dryRun => fbFunctions.httpsCallable('adminMergeSchools', { timeout: 540000 })({ city, keep, merge, dryRun }).then(r => r.data || {});
+  btn.disabled = true; res.style.color = '#718096'; res.textContent = 'בודק מה יעבור…';
   try {
-    const r = (await fbFunctions.httpsCallable('adminMergeSchools')({ city, keep, merge })).data || {};
+    const d = await call(true);
+    res.textContent = '';
+    const lines = [
+      `${d.kidsMoved} ילדים ו-${d.classes} כיתות`,
+      `${d.posts} הודעות בכיתות · ${d.gradePosts} בשכבות · ${d.schoolPosts} בבית הספר`,
+      `${d.homework} שיעורים משותפים · ${d.syncedHomework} שיעורים מסונכרנים`,
+      d.pending ? `${d.pending} הודעות שממתינות לאישור` : '',
+      d.schedules ? `${d.schedules} מערכות שעות` : '',
+      d.committee || d.applications ? `${d.committee} תפקידי ועד · ${d.applications} בקשות לוועד` : '',
+    ].filter(Boolean);
+    if (!await _confirm(`לאחד את "${merge}" לתוך "${d.keep}" (${city})?\n\nיעברו:\n• ${lines.join('\n• ')}\n\n"${merge}" יוסר מהרשימה ורענון רשימת משרד החינוך לא יחזיר אותו. המקור נשמר כגיבוי.`, { okLabel: 'איחוד' })) return;
+    res.textContent = 'מאחד… (עשוי לקחת דקה)';
+    const r = await call(false);
     _cachedCities = null; _cachedSchools = {};
     res.style.color = '#276749';
-    res.textContent = `✓ אוחד לתוך "${r.keep}" — ${r.kidsMoved} ילדים הועברו`;
-    ['mergeSchoolMerge'].forEach(id => el(id).value = '');
+    res.textContent = `✓ אוחד לתוך "${r.keep}" — ${r.kidsMoved} ילדים, ${r.posts + r.gradePosts + r.schoolPosts} הודעות, ${r.homework + r.syncedHomework} שיעורים הועברו`;
+    el('mergeSchoolMerge').value = '';
+    el('mergeSchoolDups').innerHTML = '';
   } catch (e) {
     res.style.color = 'var(--error)'; res.textContent = 'שגיאה: ' + (e?.details?.message || e?.message || String(e));
   } finally { btn.disabled = false; }
+}
+// Names in the city that look like one school written two ways → tap one to fill the merge form
+let _schoolDups = [];
+async function adminFindSchoolDups() {
+  const city = el('mergeSchoolCity').value.trim(), box = el('mergeSchoolDups');
+  if (!city) { box.innerHTML = '<div style="color:var(--error)">יש להזין עיר</div>'; return; }
+  box.innerHTML = '<div style="color:#718096">מחפש…</div>';
+  try {
+    _schoolDups = (await fbFunctions.httpsCallable('adminFindSchoolDuplicates')({ city })).data?.pairs || [];
+    const who = x => `<b>${esc(x.name)}</b>${x.official ? ' ✓' : ''} <span style="color:#718096">(${x.classes} כיתות · ${x.kids} ילדים)</span>`;
+    box.innerHTML = _schoolDups.length ? _schoolDups.map((p, i) => `<button class="admin-dup" onclick="_pickSchoolDup(${i})">${who(p.keep)}<br>⬅ ${who(p.merge)}</button>`).join('')
+      + '<div style="color:#718096;margin-top:4px">✓ = השם ברשימה הרשמית. לחיצה ממלאת את הטופס.</div>'
+      : '<div style="color:#718096">לא נמצאו שמות כפולים בעיר הזו</div>';
+  } catch (e) { box.innerHTML = `<div style="color:var(--error)">שגיאה: ${esc(e?.message || String(e))}</div>`; }
+}
+function _pickSchoolDup(i) {
+  const p = _schoolDups[i];
+  if (!p) return;
+  el('mergeSchoolKeep').value = p.keep.name; el('mergeSchoolMerge').value = p.merge.name;
 }
 
 async function adminDeleteSchool() {
@@ -10732,6 +10766,7 @@ function renderShoppingList() {
   if (sugg) {
     if (!_purchaseLog && isParent() && S.uid) _loadPurchaseLog().then(() => { if (_purchaseLog) renderShoppingList(); });
     sugg.innerHTML = _grocerySuggestHtml();
+    _syncGrocerySuggest();
   }
   if (isParent() && _relinkLooseItems()) saveGrocery();
   const hasContent = S.shoppingList.length || S.inCart.length;
@@ -10739,7 +10774,7 @@ function renderShoppingList() {
   const gp = _gpOn();
   if (gp) _gpRefresh();
   if (!hasContent) {
-    el('shoppingListEl').innerHTML = _smartFillBtnHtml() + `<div class="empty">${t('shoppingListEmpty')}</div>`;
+    el('shoppingListEl').innerHTML = _groceryEmptyHtml();
     el('doneShoppingBtn').style.display = 'none';
     return;
   }
@@ -12171,8 +12206,8 @@ function _grocerySuggestHtml() {
   const regular = list.filter(x => !missedKeys.has(_plKey(x.name)));
   if (!regular.length && !missed.items.length) return '';
   const when = missed.trip ? _fmtAgo((Date.now() - missed.trip.ts) / 864e5) : '';
-  return `<div class="card gsugg-card">
-    <div class="card-title">💡 אולי שכחתם?</div>
+  return `<div class="gsugg-card" data-n="${missed.items.length + regular.length}">
+    <div class="gsugg-title">💡 אולי שכחתם?</div>
     ${missed.items.length ? `<div class="gsugg-missed">
       <div class="gsugg-missed-head">
         <div><div class="gsugg-missed-title">🛒 לא נקנו בפעם הקודמת</div><div class="gsugg-sub">בקנייה של ${esc(when)}</div></div>
@@ -12191,6 +12226,32 @@ function _grocerySuggestHtml() {
       <button class="gsugg-skip" data-key="${esc(_plKey(x.name))}" onclick="dismissSuggestedItem(this.dataset.key)" aria-label="לא הפעם">✕</button>
     </div>`).join('')}
   </div>`;
+}
+// "Maybe you forgot?" lives in a drawer under the list's title: a 💡 next to the title (with how many
+// there are) opens and closes it; no suggestions — no bulb. New ones since the last look make it glow.
+let _gsuggOpen = false;
+const _gsuggSeenKey = () => 'familyhub_grocery_sugg_seen_' + S.uid;
+function _syncGrocerySuggest() {
+  const bulb = el('gsuggBulb'), drawer = el('gsuggDrawer');
+  if (!bulb || !drawer) return;
+  const card = document.querySelector('#grocerySuggestEl .gsugg-card');
+  const n = Number(card?.dataset.n || 0);
+  if (!n) _gsuggOpen = false;
+  bulb.style.display = n ? '' : 'none';
+  el('gsuggBadge').textContent = n || '';
+  bulb.classList.toggle('open', _gsuggOpen);
+  bulb.setAttribute('aria-expanded', String(_gsuggOpen));
+  drawer.classList.toggle('open', _gsuggOpen);
+  // glow when what's suggested changed since the drawer was last opened
+  const sig = card ? [...card.querySelectorAll('[data-key],[data-name]')].map(b => b.dataset.key || b.dataset.name).sort().join('|') : '';
+  let seen = '';
+  try { seen = localStorage.getItem(_gsuggSeenKey()) || ''; } catch (e) {}
+  if (_gsuggOpen && sig) { try { localStorage.setItem(_gsuggSeenKey(), sig); } catch (e) {} seen = sig; }
+  bulb.classList.toggle('fresh', !!sig && sig !== seen);
+}
+function toggleGrocerySuggest(force) {
+  _gsuggOpen = force ?? !_gsuggOpen;
+  _syncGrocerySuggest();
 }
 // Add the last trip's missed items: one (by name) or all of them, with the quantities asked for then
 function addMissedItems(name) {
@@ -12292,10 +12353,18 @@ function _smartFillItems() {
       qty, qtyType: pool?.qtyType || it.qtyType || 'count', requestedQty: qty, smart: true, smartWhy: it.why, _key: _plKey(it.name) };
   }).filter(x => !x.poolId || (!listed.has(x.poolId) && !seen.has(x.poolId) && seen.add(x.poolId)));
 }
+const _smartFillReady = () => isParent() && !!_purchaseLog && (_purchaseLog.trips?.n || 0) >= 3 && _smartFillItems().length > 0;
+// The smart fill as a link: on top of a list that has items (nothing to add: nothing shown)…
 function _smartFillBtnHtml() {
-  if (!isParent() || !_purchaseLog || (_purchaseLog.trips?.n || 0) < 3) return '';
-  if (!_smartFillItems().length) return ''; // nothing to add: no button
-  return `<div class="gfill-bar"><button class="gfill-btn" onclick="smartFillList()">✨ מלא לי את הרשימה</button></div>`;
+  if (!_smartFillReady()) return '';
+  return `<div class="gfill-bar"><button class="gfill-link" onclick="smartFillList()">✨ ${getLang() === 'he' ? 'מלא לי את הרשימה' : 'Fill the list for me'}</button></div>`;
+}
+// …and in the empty list's text, next to "add from the pool" (which opens the pool)
+function _groceryEmptyHtml() {
+  const he = getLang() === 'he';
+  const pool = `<button class="gempty-link" onclick="switchGrocerySection('pool')">${he ? 'מהמאגר' : 'the pool'}</button>`;
+  const fill = _smartFillReady() ? `<div class="gempty-line">${he ? 'או' : 'or'} <button class="gempty-link gfill-link" onclick="smartFillList()">✨ ${he ? 'מלא לי את הרשימה' : 'fill the list for me'}</button>${he ? ' לפי מה שאתם קונים בדרך כלל' : ' from what you usually buy'}</div>` : '';
+  return `<div class="empty gempty"><div class="gempty-line">${he ? 'הרשימה ריקה — הוסף פריטים ' + pool : 'List is empty — add items from ' + pool}</div>${fill}</div>`;
 }
 // The tap: a popup of everything it would add, all ticked. Untick what isn't needed — those aren't
 // offered again until "סיימתי לקנות"
@@ -15840,17 +15909,18 @@ function _tutDefs() {
             : 'לחצו ⋮ ליד מוצר לתפריט עריכה ומחיקה.\nניתן גם להחליק שמאלה.' + (_gpOn() ? '\nבעריכה אפשר גם לבחור את המוצר בסניף ואת משקל היחידה.' : ''),
         },
         {
-          sel: '.gfill-btn',
+          sel: '.gfill-link',
           title: '✨ מלא לי את הרשימה',
-          text: 'לחיצה אחת ממלאת את הרשימה במה שכנראה צריך הפעם — לפי כל כמה זמן אתם קונים כל מוצר, עונות השנה ומה שלא נקנה בפעם הקודמת.\nכל פריט שנוסף מסומן ב-✨, ואפשר לבטל מיד.',
+          text: 'לחיצה אחת מציעה למלא את הרשימה במה שכנראה צריך הפעם — לפי כל כמה זמן אתם קונים כל מוצר, עונות השנה ומה שלא נקנה בפעם הקודמת.\nכל פריט שנוסף מסומן ב-✨, ואפשר לבטל מיד.',
           before: () => switchGrocerySection('shopping'),
           when: () => !!_smartFillBtnHtml(),
         },
         {
-          sel: '.gsugg-card',
+          sel: '#gsuggBulb',
           title: '💡 אולי שכחתם?',
-          text: 'מוצרים שבדרך כלל כבר הייתם קונים בשלב הזה, ומה שלא הובא בקנייה הקודמת — להוספה בלחיצה, או ✕ לדלג הפעם.',
+          text: 'כשיש הצעות, מופיעה נורה ליד "רשימת קניות" עם מספר ההצעות. לחיצה עליה פותחת מוצרים שבדרך כלל כבר הייתם קונים בשלב הזה, ומה שלא הובא בקנייה הקודמת — להוספה בלחיצה, או ✕ לדלג הפעם.',
           before: () => switchGrocerySection('shopping'),
+          when: () => el('gsuggBulb')?.style.display !== 'none',
         },
         {
           sel: '.gp-invite',

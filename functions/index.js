@@ -1241,6 +1241,7 @@ async function finishSchoolApproval(id, req, extra) {
 
 // ── Official school list (Ministry of Education) ──
 const schoolDir = require('./school-directory');
+const schoolMerge = require('./school-merge-helpers');
 const schoolsDocId = city => 'schools__' + schoolDir.cityKey(city);
 
 // The official list: downloaded from data.gov.il and kept at schoolIndex/official_list (as one
@@ -1835,55 +1836,133 @@ exports.adminDeleteSchool = functions.https.onCall(async (data, context) => {
 
 // Admin: two names for one school (e.g. אריק אינשטיין / אריק איינשטיין) → keep one. The other
 // leaves the picker, is remembered (the official list and synced school codes then use the kept
-// name), and kids registered under it move to the kept name's classes.
-exports.adminMergeSchools = functions.runWith({ timeoutSeconds: 300 }).https.onCall(async (data, context) => {
+// name), kids registered under it move to the kept name's classes — and so does what those classes
+// hold: posts, shared and synced homework, posts awaiting approval, the schedule, grade and school
+// posts, committee roles and applications. Copied with the same ids (re-running adds nothing twice);
+// the originals stay as they were, marked mergedInto. dryRun: only count.
+exports.adminMergeSchools = functions.runWith({ timeoutSeconds: 540, memory: '512MB' }).https.onCall(async (data, context) => {
   if (context.auth?.uid !== ADMIN_UID)
     throw new functions.https.HttpsError('permission-denied', 'Admins only');
   const city = String(data?.city || '').trim(), keep = String(data?.keep || '').trim(), merge = String(data?.merge || '').trim();
+  const dryRun = !!data?.dryRun;
   if (!city || !keep || !merge) throw new functions.https.HttpsError('invalid-argument', 'Missing city or names');
   if (schoolDir.nameKey(keep) === schoolDir.nameKey(merge)) throw new functions.https.HttpsError('invalid-argument', 'Same school');
 
   const idxRef = db.collection('schoolIndex').doc('schools__' + normCityId(city));
   const list = (await idxRef.get()).data()?.schools || [];
   const keepName = schoolDir.findName(list, keep) || keep;
-  const next = schoolDir.mergeNames(list.filter(x => schoolDir.nameKey(x) !== schoolDir.nameKey(merge)), [keepName]);
-  await idxRef.set({ schools: next }, { merge: true });
-  await setSchoolOverride('schools', overrideKey(city, merge), keepName);
+  const moved = id => schoolMerge.movedId(id, city, merge, keepName);
+  const res = { ok: true, dryRun, keep: keepName, kidsMoved: 0, classes: 0, posts: 0, homework: 0, syncedHomework: 0,
+    pending: 0, gradePosts: 0, schoolPosts: 0, schedules: 0, committee: 0, applications: 0 };
 
-  // Kids registered under the merged name: same grade / class under the kept name
-  const sameCity = c => schoolDir.nameKey(c) === schoolDir.nameKey(city);
-  const isMerged = sc => sc && sameCity(sc.city) && schoolDir.nameKey(sc.name) === schoolDir.nameKey(merge);
-  let kidsMoved = 0;
-  const fams = await db.collection('families').get();
-  for (const fam of fams.docs) {
-    const members = fam.data().members || [];
-    if (!members.some(m => m.role === 'kid' && isMerged(m.school))) continue;
-    const moved = [];
-    const updated = members.map(m => {
-      if (m.role !== 'kid' || !isMerged(m.school)) return m;
-      moved.push(m);
-      return { ...m, school: { ...m.school, name: keepName } };
-    });
-    await fam.ref.update({ members: updated });
-    for (const m of moved) {
-      try {
-        await registerKidInClass({ familyUid: fam.id, kidName: m.name }, { ...m.school, name: keepName }, fam.data().familyName, m.gender, m.dob);
-        kidsMoved++;
-      } catch (e) { console.error('adminMergeSchools register:', e); }
+  // Copy a subcollection's documents that the target doesn't have yet (same ids) → how many
+  const copySub = async (fromRef, toRef, sub) => {
+    const snap = await fromRef.collection(sub).get();
+    if (!snap.size) return 0;
+    const have = new Set((await toRef.collection(sub).select().get()).docs.map(d => d.id));
+    const todo = snap.docs.filter(d => !have.has(d.id));
+    if (!dryRun) for (let i = 0; i < todo.length; i += 400) {
+      const batch = db.batch();
+      todo.slice(i, i + 400).forEach(d => batch.set(toRef.collection(sub).doc(d.id), d.data()));
+      await batch.commit();
+    }
+    return todo.length;
+  };
+
+  if (!dryRun) {
+    const next = schoolDir.mergeNames(list.filter(x => schoolDir.nameKey(x) !== schoolDir.nameKey(merge)), [keepName]);
+    await idxRef.set({ schools: next }, { merge: true });
+    await setSchoolOverride('schools', overrideKey(city, merge), keepName);
+  }
+
+  // 1. The classes' content
+  const classMap = {}; // old class id → kept-name class id
+  const classes = await db.collection('schoolClasses').get();
+  for (const c of classes.docs) {
+    const to = moved(c.id);
+    if (!to) continue;
+    classMap[c.id] = to;
+    res.classes++;
+    const toRef = db.collection('schoolClasses').doc(to);
+    res.posts += await copySub(c.ref, toRef, 'events');
+    res.homework += await copySub(c.ref, toRef, 'homework');
+    res.syncedHomework += await copySub(c.ref, toRef, 'syncedHomework');
+    res.pending += await copySub(c.ref, toRef, 'pendingEvents');
+    const from = c.data() || {}, target = (await toRef.get()).data() || {};
+    const fields = {};
+    if (from.schedule && !target.schedule) { fields.schedule = from.schedule; res.schedules++; }
+    const later = (a, b) => (a?.toMillis?.() || 0) > (b?.toMillis?.() || 0);
+    if (from.lastSyncAt && later(from.lastSyncAt, target.lastSyncAt)) fields.lastSyncAt = from.lastSyncAt;
+    if (from.syncConnectedAt && !target.syncConnectedAt) fields.syncConnectedAt = from.syncConnectedAt;
+    if (!dryRun) {
+      const p = to.split('~~');
+      await toRef.set({ city: from.city || city, schoolName: keepName, grade: from.grade || p[2] || '', classNum: from.classNum ?? p[3] ?? '', ...fields }, { merge: true });
+      await c.ref.set({ mergedInto: to, mergedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
     }
   }
-  // The merged name's classes lose their member list (the kids were just registered under the
-  // kept name); anything else in them (events, schedule) is left in place, not deleted.
-  const n = x => (x||'').trim().replace(/\s+/g,' ').replace(/\//g,'-').replace(/~/g,'');
-  const classes = await db.collection('schoolClasses').get();
-  let classesEmptied = 0;
-  for (const c of classes.docs.filter(d => d.id.startsWith(n(city) + '~~' + n(merge) + '~~'))) {
-    const ss = await c.ref.collection('members').get();
-    await Promise.all(ss.docs.map(d => d.ref.delete()));
-    classesEmptied++;
+  // 2. Grade and school posts
+  for (const [coll, key] of [['schoolGrades', 'gradePosts'], ['schools', 'schoolPosts']]) {
+    const docs = await db.collection(coll).listDocuments();
+    for (const ref of docs) {
+      const to = moved(ref.id);
+      if (!to) continue;
+      res[key] += await copySub(ref, db.collection(coll).doc(to), 'events');
+      if (!dryRun) await ref.set({ mergedInto: to }, { merge: true });
+    }
   }
-  console.log(`adminMergeSchools: "${merge}" → "${keepName}" in "${city}": ${kidsMoved} kids moved, ${classesEmptied} classes emptied`);
-  return { ok: true, keep: keepName, kidsMoved, classesEmptied };
+  // 3. Families: kids registered under the merged name, and committee roles in its classes
+  const sameCity = c => schoolDir.nameKey(c) === schoolDir.nameKey(city);
+  const isMerged = sc => sc && sameCity(sc.city) && schoolDir.nameKey(sc.name) === schoolDir.nameKey(merge);
+  const swapComm = arr => Array.isArray(arr) && arr.some(c => classMap[c]) ? [...new Set(arr.map(c => classMap[c] || c))] : null;
+  const fams = await db.collection('families').get();
+  for (const fam of fams.docs) {
+    const fd = fam.data(), members = fd.members || [];
+    const movedKids = [];
+    let changed = false;
+    const updated = members.map(m => {
+      let u = m;
+      if (m.role === 'kid' && isMerged(m.school)) { u = { ...u, school: { ...m.school, name: keepName } }; movedKids.push(u); changed = true; }
+      const cc = swapComm(m.committeeClasses);
+      if (cc) { u = { ...u, committeeClasses: cc }; changed = true; res.committee++; }
+      return u;
+    });
+    const famComm = swapComm(fd.committeeClasses);
+    if (famComm) { changed = true; res.committee++; }
+    if (!changed) continue;
+    res.kidsMoved += movedKids.length;
+    if (dryRun) continue;
+    await fam.ref.update({ members: updated, ...(famComm ? { committeeClasses: famComm } : {}) });
+    for (const m of movedKids) {
+      try { await registerKidInClass({ familyUid: fam.id, kidName: m.name }, m.school, fd.familyName, m.gender, m.dob); }
+      catch (e) { console.error('adminMergeSchools register:', e); }
+    }
+  }
+  // 4. Committee applications, then the old classes' member lists (their kids were just registered
+  // under the kept name; the rest of the old classes is left in place, not deleted)
+  for (const [from, to] of Object.entries(classMap)) {
+    const apps = await db.collection('committeeApplications').where('classId', '==', from).get();
+    res.applications += apps.size;
+    if (dryRun) continue;
+    await Promise.all(apps.docs.map(d => d.ref.update({ classId: to })));
+    const ss = await db.collection('schoolClasses').doc(from).collection('members').get();
+    await Promise.all(ss.docs.map(d => d.ref.delete()));
+  }
+  console.log(`adminMergeSchools${dryRun ? ' (dry run)' : ''}: "${merge}" → "${keepName}" in "${city}": ${JSON.stringify(res)}`);
+  return res;
+});
+
+// Admin: names in a city that look like one school written two ways (from the classes families
+// registered), with how many classes and kids each has, the official / bigger name first
+exports.adminFindSchoolDuplicates = functions.https.onCall(async (data, context) => {
+  if (context.auth?.uid !== ADMIN_UID)
+    throw new functions.https.HttpsError('permission-denied', 'Admins only');
+  const city = String(data?.city || '').trim();
+  if (!city) throw new functions.https.HttpsError('invalid-argument', 'Missing city');
+  const classes = await db.collection('schoolClasses').get();
+  const mine = classes.docs.filter(d => !d.data()?.mergedInto && schoolDir.nameKey(d.id.split('~~')[0]) === schoolDir.nameKey(city));
+  const counted = await Promise.all(mine.map(async d => ({ id: d.id, kids: (await d.ref.collection('members').count().get()).data().count })));
+  const official = (await db.collection('schoolIndex').doc('schools__' + normCityId(city)).get()).data()?.schools || [];
+  return { pairs: schoolMerge.findDuplicates(counted, city, official) };
 });
 
 // Admin: retire the general family code (one code per family, not tied to a member). Its join
