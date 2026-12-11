@@ -12788,15 +12788,77 @@ function _renderHwSchoolSuggest(kidName) {
   try { dismissed = localStorage.getItem(_schoolSuggestKey(kidName)) || ''; } catch (e) {}
   if ((same && !m?.schoolPending) || dismissed === sig) return hide();
   const cls = next.grade ? ` · כיתה ${esc(next.grade)}${next.classNum ? "'" + esc(next.classNum) : ''}` : '';
+  const kind = _schoolChangeKind(cur, next);
+  const clsTxt = x => x.grade ? x.grade + (x.classNum ? "'" + x.classNum : '') : '—';
+  const rows = !cur.city ? [] : [
+    ['עיר', cur.city, next.city, _placeKey(cur.city) === _placeKey(next.city)],
+    ['בית ספר', cur.name, next.name, _placeKey(cur.name) === _placeKey(next.name)],
+    ['כיתה', clsTxt(cur), clsTxt(next), clsTxt(cur) === clsTxt(next)],
+  ].filter(([, a, b]) => (a || '') !== (b || ''));
+  const sysName = _SYS[sync.sys].name;
   box.style.display = '';
   box.innerHTML = `<div class="hw-school-sugg">
-    <div class="hw-school-sugg-txt">🏫 לפי ${_SYS[sync.sys].name}, ${esc(kidName)} לומד/ת ב<b>${esc(next.name)}</b>, ${esc(next.city)}${cls}</div>
-    <div class="hw-school-sugg-sub">${cur.city ? 'זה שונה ממה שרשום אצלנו — לעדכן?' : `לעדכן את פרטי בית הספר? כך ${esc(kidName)} מצטרף/ת לכיתה ב-FamilyHub.`}</div>
+    <div class="hw-school-sugg-txt">🏫 לפי ${sysName}, ${esc(kidName)} לומד/ת ב<b>${esc(next.name)}</b>, ${esc(next.city)}${cls}</div>
+    ${rows.length ? `<div class="hw-school-diff">
+      <div class="hw-school-diff-h"><span></span><span>רשום אצלנו</span><span>ב-${esc(sysName)}</span></div>
+      ${rows.map(([l, a, b, spell]) => `<div class="hw-school-diff-r${spell ? ' spell' : ''}"><span>${l}</span><span>${esc(a || '—')}</span><b>${esc(b || '—')}</b></div>`).join('')}
+    </div>` : ''}
+    <div class="hw-school-sugg-sub">${cur.city ? (kind === 'spelling' ? 'אותו בית ספר ואותה כיתה — רק כתוב אחרת. לעדכן?' : 'זה שונה ממה שרשום אצלנו — לעדכן?') : `לעדכן את פרטי בית הספר? כך ${esc(kidName)} מצטרף/ת לכיתה ב-FamilyHub.`}
+      <button class="hw-school-why" onclick="_schoolChangeWhy('${esc(kidName)}')">מה זה אומר?</button></div>
     <div class="hw-school-sugg-btns">
       <button class="hw-resync-btn" onclick="_applySyncedSchool('${esc(kidName)}')">✓ עדכון</button>
       <button class="hw-wiz-later" onclick="_dismissSchoolSuggest('${esc(kidName)}','${esc(sig)}')">לא עכשיו</button>
     </div>
   </div>`;
+}
+// What "update" would change: 'new' (no school yet), 'spelling' (written differently, the same class
+// in the app — spaces), 'similar' (same city and class, a school name that looks like another spelling
+// of the same one — which in the app is another class) or 'move' (another school or class)
+function _schoolChangeKind(cur, next) {
+  if (!cur?.city) return 'new';
+  const sameCls = (cur.grade || '') === (next.grade || '') && (cur.classNum || '') === (next.classNum || '');
+  const sameCity = _placeKey(cur.city) === _placeKey(next.city);
+  if (classIdFor(cur) && classIdFor(cur) === classIdFor(next)) return 'spelling'; // the same class in the app too
+  if (sameCls && sameCity && _namesAlike(cur.name, next.name)) return 'similar';   // incl. ע"ש / ע״ש: in the app, another class
+  return 'move';
+}
+// Two school names that differ by a letter or two (אינשטיין / איינשטיין), or one inside the other
+// ("אריק איינשטיין" / "בית ספר אריק איינשטיין")
+function _namesAlike(a, b) {
+  const n = s => _placeKey(s).replace(/^(בית ספר|בי"ס|ביה"ס|בית הספר)\s*/, '').replace(/[\s"'-]/g, '');
+  const x = n(a), y = n(b);
+  if (!x || !y) return false;
+  if (x.includes(y) || y.includes(x)) return true;
+  if (Math.abs(x.length - y.length) > 2) return false;
+  let prev = Array.from({ length: y.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= x.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= y.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[y.length] <= 2;
+}
+function _schoolChangeWhy(kidName) {
+  const sync = _kidSyncedSchool(kidName), off = sync && _schoolByCode[sync.semel];
+  const m = getMembers().find(x => x.name === kidName);
+  if (!off || !m) return;
+  const cur = m.school || {};
+  const next = { city: off.city, name: off.name, grade: sync.grade || cur.grade || '', classNum: sync.classNum || cur.classNum || '' };
+  const kind = _schoolChangeKind(cur, next), k = esc(kidName), sysName = _SYS[sync.sys].name;
+  const li = a => `<ul class="hw-why-list">${a.map(x => `<li>${x}</li>`).join('')}</ul>`;
+  const keep = `שיעורי הבית שהוספתם בעצמכם, ושיעורים שכבר סומנו כבוצעו — נשארים.`;
+  const moveList = [
+    `${k} עובר/ת לכיתה החדשה בקהילה — עם ההודעות והמשפחות שלה. משפחות בכיתה הקודמת כבר לא יראו את ${k} אצלן.`,
+    `שיעורי הבית שהגיעו מ-${sysName} לכיתה הקודמת יורדו מהרשימה; של הכיתה החדשה יגיעו בסנכרון הבא.`,
+    keep,
+  ];
+  const body = {
+    new: `<b>מה יקרה?</b>${li([`פרטי בית הספר של ${k} יירשמו לפי ${sysName}.`, `${k} יצטרף/תצטרף לכיתה בקהילה — עם ההודעות, המשפחות ושיעורי הבית המשותפים שלה.`, keep])}`,
+    spelling: `<b>רק כתיב שונה</b><p class="hw-why-p">זה אותו בית ספר ואותה כיתה, רק כתובים קצת אחרת (למשל רווחים).</p>${li([`הפרטים יירשמו בכתיב של ${sysName}.`, `${k} נשאר/ת באותה כיתה בקהילה, עם אותן משפחות.`, `שיעורי הבית לא משתנים.`])}<p class="hw-why-p">אפשר לעדכן בלי חשש.</p>`,
+    similar: `<b>נראה כמו כתיב אחר של אותו בית ספר</b><p class="hw-why-p">אבל באפליקציה כל כתיב הוא כיתה נפרדת, ולכן העדכון יעביר את ${k} לכיתה כפי שהיא כתובה ב-${sysName} — שם נמצאות המשפחות שמסונכרנות מ-${sysName}:</p>${li(moveList)}`,
+    move: `<b>${k} יעבור/תעבור לכיתה אחרת</b>${li(moveList)}<p class="hw-why-p">אם ${sysName} צודק — עדכנו. אם מה שרשום אצלכם נכון — "לא עכשיו", וההודעה לא תופיע שוב עד שהפרטים ב-${sysName} ישתנו.</p>`,
+  }[kind];
+  _alert(`<div class="hw-why">${body}</div>`, { okLabel: 'הבנתי' });
 }
 function _dismissSchoolSuggest(kidName, sig) {
   try { localStorage.setItem(_schoolSuggestKey(kidName), sig); } catch (e) {}
