@@ -10773,7 +10773,7 @@ function renderShoppingList() {
   const gp = _gpOn();
   if (gp) _gpRefresh();
   if (!hasContent) {
-    el('shoppingListEl').innerHTML = _smartFillBtnHtml() + `<div class="empty">${t('shoppingListEmpty')}</div>`;
+    el('shoppingListEl').innerHTML = _groceryEmptyHtml();
     el('doneShoppingBtn').style.display = 'none';
     return;
   }
@@ -12326,10 +12326,18 @@ function _smartFillItems() {
       qty, qtyType: pool?.qtyType || it.qtyType || 'count', requestedQty: qty, smart: true, smartWhy: it.why, _key: _plKey(it.name) };
   }).filter(x => !x.poolId || (!listed.has(x.poolId) && !seen.has(x.poolId) && seen.add(x.poolId)));
 }
+const _smartFillReady = () => isParent() && !!_purchaseLog && (_purchaseLog.trips?.n || 0) >= 3 && _smartFillItems().length > 0;
+// The smart fill as a link: on top of a list that has items (nothing to add: nothing shown)…
 function _smartFillBtnHtml() {
-  if (!isParent() || !_purchaseLog || (_purchaseLog.trips?.n || 0) < 3) return '';
-  if (!_smartFillItems().length) return ''; // nothing to add: no button
-  return `<div class="gfill-bar"><button class="gfill-btn" onclick="smartFillList()">✨ מלא לי את הרשימה</button></div>`;
+  if (!_smartFillReady()) return '';
+  return `<div class="gfill-bar"><button class="gfill-link" onclick="smartFillList()">✨ ${getLang() === 'he' ? 'מלא לי את הרשימה' : 'Fill the list for me'}</button></div>`;
+}
+// …and in the empty list's text, next to "add from the pool" (which opens the pool)
+function _groceryEmptyHtml() {
+  const he = getLang() === 'he';
+  const pool = `<button class="gempty-link" onclick="switchGrocerySection('pool')">${he ? 'מהמאגר' : 'the pool'}</button>`;
+  const fill = _smartFillReady() ? `<div class="gempty-line">${he ? 'או' : 'or'} <button class="gempty-link gfill-link" onclick="smartFillList()">✨ ${he ? 'מלא לי את הרשימה' : 'fill the list for me'}</button>${he ? ' לפי מה שאתם קונים בדרך כלל' : ' from what you usually buy'}</div>` : '';
+  return `<div class="empty gempty"><div class="gempty-line">${he ? 'הרשימה ריקה — הוסף פריטים ' + pool : 'List is empty — add items from ' + pool}</div>${fill}</div>`;
 }
 // The tap: a popup of everything it would add, all ticked. Untick what isn't needed — those aren't
 // offered again until "סיימתי לקנות"
@@ -15874,9 +15882,9 @@ function _tutDefs() {
             : 'לחצו ⋮ ליד מוצר לתפריט עריכה ומחיקה.\nניתן גם להחליק שמאלה.' + (_gpOn() ? '\nבעריכה אפשר גם לבחור את המוצר בסניף ואת משקל היחידה.' : ''),
         },
         {
-          sel: '.gfill-btn',
+          sel: '.gfill-link',
           title: '✨ מלא לי את הרשימה',
-          text: 'לחיצה אחת ממלאת את הרשימה במה שכנראה צריך הפעם — לפי כל כמה זמן אתם קונים כל מוצר, עונות השנה ומה שלא נקנה בפעם הקודמת.\nכל פריט שנוסף מסומן ב-✨, ואפשר לבטל מיד.',
+          text: 'לחיצה אחת מציעה למלא את הרשימה במה שכנראה צריך הפעם — לפי כל כמה זמן אתם קונים כל מוצר, עונות השנה ומה שלא נקנה בפעם הקודמת.\nכל פריט שנוסף מסומן ב-✨, ואפשר לבטל מיד.',
           before: () => switchGrocerySection('shopping'),
           when: () => !!_smartFillBtnHtml(),
         },
