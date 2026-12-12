@@ -2865,6 +2865,7 @@ html[dir="ltr"] .chore-fab-wrap { align-items: flex-end; }
 .gp-cmp-item > span { display: flex; flex-direction: column; min-width: 0; }
 .gp-cmp-item small { font-size: 11px; color: var(--gray-500); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gp-cmp-item em { font-style: normal; color: #b45309; }
+.gp-cmp-item small.gp-cmp-excl { color: var(--gray-400); white-space: normal; }
 .gp-cmp-item .gp-cmp-price { flex: none; align-items: flex-end; gap: 2px; }
 .gp-cmp-switch { width: 100%; margin-top: 10px; }
 /* "How much was it?" after done shopping */
