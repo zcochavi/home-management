@@ -3210,10 +3210,22 @@ function _ownSyncedForChild(child, list) {
 // content id ("hw:<id>"); checks made before class sharing used classCode|date|subject and
 // still count. Value: when it was checked (ms), or true for older checks.
 const _syncedDoneKey = h => 'hw:' + _hwSyncId(h);
-const _syncedLegacyKey = h => `${h.classCode}|${h.date}|${h.subject}`;
+// The older key of a check: this family's own copy's classCode|date|subject. For the class's shared
+// copy it's the key the family's own copy of the same item had (a check made before class sharing
+// counts there too — after a class change or school merge the shared copy is all that's shown),
+// else the kid's current sync code with the item's day and subject.
+function _syncedLegacyKey(h) {
+  if (!h._shared) return `${h.classCode}|${h.date}|${h.subject}`;
+  const own = (_syncedHw() || []).find(o => !o._shared && _hwSyncId(o) === h._syncId);
+  if (own) return `${own.classCode}|${own.date}|${own.subject}`;
+  const code = _kidSyncCodeByName(h._kid);
+  return code ? `${code}|${h.date}|${h.subject}` : null;
+}
 function _syncedDoneVal(h) {
   const done = familyData?.webtopHomeworkDone || {};
-  return done[_syncedDoneKey(h)] || (h._shared ? undefined : done[_syncedLegacyKey(h)]);
+  if (done[_syncedDoneKey(h)]) return done[_syncedDoneKey(h)];
+  const legacy = _syncedLegacyKey(h);
+  return legacy ? done[legacy] : undefined;
 }
 // Kids check only their own class's items; parents any
 function _canToggleSynced(h) {
@@ -3222,7 +3234,7 @@ function _canToggleSynced(h) {
   if (h._shared) return classIdFor(getMembers().find(m => m.name === S.user)?.school) === h._cid;
   return _kidSyncCodeByName(S.user) === h.classCode;
 }
-const _syncedToggleCall = h => `toggleWebtopDone('${esc(_syncedDoneKey(h))}','${esc(_syncedLegacyKey(h))}')`;
+const _syncedToggleCall = h => `toggleWebtopDone('${esc(_syncedDoneKey(h))}','${esc(_syncedLegacyKey(h) || '')}')`;
 // This family's checked synced items for `child`, shaped for the "done homework" section
 function _syncedDoneForChild(child) {
   return _syncedHwForChild(child).filter(h => _syncedDoneVal(h)).map(h => {
@@ -4918,10 +4930,8 @@ function purgeKidHomework(kidName, members, oldWebtopCode) {
   if (oldWebtopCode && !members.some(m => m.name !== kidName && m.webtopClassCode === oldWebtopCode)) {
     _webtopHomework = _webtopHomework.filter(h => h.classCode !== oldWebtopCode);
     extra.webtopHomework = _webtopHomework;
-    const done = { ...(familyData?.webtopHomeworkDone || {}) };
-    Object.keys(done).forEach(k => { if (k.startsWith(oldWebtopCode + '|')) delete done[k]; });
-    if (familyData) familyData.webtopHomeworkDone = done;
-    extra.webtopHomeworkDone = done;
+    // (the family's checks are kept: the same homework can still show from the class's shared
+    // copy — after a school merge it's the same class under another name)
   }
   return extra;
 }
