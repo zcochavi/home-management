@@ -222,6 +222,21 @@ function storeLabel(s) {
   return [city, s.name || addr].filter(Boolean).join(' · ') || ('סניף ' + s.storeId);
 }
 
+// Labels for a list of one chain's branches, where two branches the chain named the same
+// ("אקספרס הוד השרון" ×2) get their street — or, without one, their branch number — added
+function storeLabels(stores) {
+  const base = stores.map(storeLabel);
+  const count = {};
+  base.forEach(l => { count[l] = (count[l] || 0) + 1; });
+  return stores.map((s, i) => {
+    if (count[base[i]] < 2) return base[i];
+    const city = cityName(s.city);
+    const addr = String(s.address || '').split(',').map(x => x.trim())
+      .filter(x => x && x !== 'ישראל' && x !== city && !/^פ"?ת$/.test(x) && !norm(base[i]).includes(norm(x))).join(', ');
+    return base[i] + ' · ' + (addr || 'סניף ' + s.storeId);
+  });
+}
+
 // Products for a list item, best first: every query word in the name, the name starting with the
 // query ("חלב 3%…" before "ריבת חלב"), then shorter names. Free items (price 0) are left out.
 // Words that mark a processed or flavoured variant ("עגבניות מרוסקות", "חלב סויה") — listed after
@@ -374,4 +389,4 @@ function promoUseful(desc, deal, price) {
   return promoCost(deal, price, n).applied;
 }
 
-module.exports = { parsePromos, promoCost, promoUseful, sizeTokens, sameCity, notAShop, matchItem, CHAINS, CERBERUS, carrefourFiles, cerberusCsrf, CITY_NAMES, cityName, storeLabel, rankProducts, HATZI_HINAM, listingLinks, parseFilename, sameStore, toText, parseStores, parsePrices, findStore, searchProducts, norm };
+module.exports = { parsePromos, promoCost, promoUseful, sizeTokens, sameCity, notAShop, matchItem, CHAINS, CERBERUS, carrefourFiles, cerberusCsrf, CITY_NAMES, cityName, storeLabel, storeLabels, rankProducts, HATZI_HINAM, listingLinks, parseFilename, sameStore, toText, parseStores, parsePrices, findStore, searchProducts, norm };

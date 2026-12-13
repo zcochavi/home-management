@@ -2991,8 +2991,9 @@ async function _gpCityStores(chain, storeId, cityName) {
   const out = [];
   await Promise.all(Object.values(chainPrices.CHAINS).map(async c => {
     try {
-      (await cpStores(c.slug)).filter(st => chainPrices.sameCity(st, city) && !chainPrices.notAShop(st))
-        .forEach(st => out.push({ chain: c.slug, chainName: c.name, id: String(st.storeId), label: chainPrices.storeLabel(st) }));
+      const here = (await cpStores(c.slug)).filter(st => chainPrices.sameCity(st, city) && !chainPrices.notAShop(st));
+      const labels = chainPrices.storeLabels(here);
+      here.forEach((st, i) => out.push({ chain: c.slug, chainName: c.name, id: String(st.storeId), label: labels[i] }));
     } catch (e) { console.warn('city stores', c.slug, e.message); }
   }));
   return { city, stores: out };
@@ -3060,8 +3061,9 @@ exports.groceryPricesTlv = onRequestV2({ ...TLV_OPTS, timeoutSeconds: 300, memor
     }
     if (!C) return res.status(400).json({ error: 'unknown chain' });
     if (op === 'stores') {
-      const stores = (await cpStores(chain)).filter(st => chainPrices.cityName(st.city) || st.name)
-        .map(st => ({ id: String(st.storeId), city: chainPrices.cityName(st.city), label: chainPrices.storeLabel(st), sub: st.subChainName || undefined }))
+      const listed = (await cpStores(chain)).filter(st => chainPrices.cityName(st.city) || st.name);
+      const labels = chainPrices.storeLabels(listed);
+      const stores = listed.map((st, i) => ({ id: String(st.storeId), city: chainPrices.cityName(st.city), label: labels[i], sub: st.subChainName || undefined }))
         .sort((a, b) => a.label.localeCompare(b.label, 'he'));
       return res.json({ chain, chainName: C.name, stores });
     }

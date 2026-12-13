@@ -192,3 +192,16 @@ test('promotions: both layouts from real files (Rami Levy / Shufersal grouped, G
   assert.strictEqual(cp.promoUseful('מבצע', ['x', 2, 20, 0, 0], 9), false); // 2 for 20 at 9 each is no deal
   assert.strictEqual(cp.promoUseful('עגבניות 5.90 לק"ג', ['x', 1, 5.9, 0, 1], 8.9), true); // per kilo
 });
+
+test('storeLabels: two branches with one name get their street, or their number', () => {
+  const cp = require('../chain-prices-helpers');
+  const labels = cp.storeLabels([
+    { storeId: '131', name: 'אקספרס הוד השרון', city: '9700', address: 'הבנים 12, הוד השרון' },
+    { storeId: '299', name: 'אקספרס הוד השרון', city: '9700', address: 'סוקולוב 40' },
+    { storeId: '7', name: 'אקספרס זכרון', city: 'זכרון יעקב', address: '' },
+    { storeId: '8', name: 'אקספרס זכרון', city: 'זכרון יעקב', address: '' },
+    { storeId: '51', name: 'אקספרס הרצליה', city: '6400', address: 'סוקולוב 1' },
+  ]);
+  assert.deepStrictEqual(labels, ['אקספרס הוד השרון · הבנים 12', 'אקספרס הוד השרון · סוקולוב 40',
+    'זכרון יעקב · אקספרס זכרון · סניף 7', 'זכרון יעקב · אקספרס זכרון · סניף 8', 'אקספרס הרצליה']);
+});
