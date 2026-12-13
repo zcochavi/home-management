@@ -2924,7 +2924,11 @@ function _gpPromosFor(data, code, price) {
   return list.length ? list : undefined;
 }
 const _gpWithPromos = (data, o) => { if (!o) return o; const pr = _gpPromosFor(data, o.code, o.price); return pr ? { ...o, promos: pr } : o; };
-const _gpObj = a => ({ code: a[0], name: a[1], maker: a[2], price: a[3], unitPrice: a[4], unit: a[5], qty: a[6], unitQty: a[7], weighted: !!a[8] });
+const _gpObj = a => {
+  const o = { code: a[0], name: a[1], maker: a[2], price: a[3], unitPrice: a[4], unit: a[5], qty: a[6], unitQty: a[7], weighted: !!a[8] };
+  const own = chainPrices.unitPriceOf(o); // also for files cached before unit prices were worked out here
+  return own ? { ...o, ...own } : o;
+};
 async function _gpLoad(chain, storeId) {
   const key = chain + '__' + storeId, hit = _gpMem.get(key);
   if (hit && Date.now() - hit.at < 10 * 60e3) return hit;
@@ -3008,6 +3012,27 @@ exports.groceryPricesTlv = onRequestV2({ ...TLV_OPTS, timeoutSeconds: 300, memor
       const top = ['hatzi-hinam', 'shufersal', 'rami-levy', 'victory', 'yochananof', 'carrefour', 'osher-ad', 'tiv-taam'];
       const rank = c => { const i = top.indexOf(c.slug); return i < 0 ? top.length : i; };
       return res.json({ chains: Object.values(chainPrices.CHAINS).sort((a, b) => rank(a) - rank(b)).map(c => ({ id: c.slug, name: c.name })) });
+    }
+    if (op === 'findStore') { // a branch by name, street or city, across every chain ("מחסני מזון" is in פרש מרקט's files)
+      const words = chainPrices.norm(String(req.query.q || '').slice(0, 60)).split(' ').filter(Boolean);
+      if (!words.length || words.join('').length < 2) return res.json({ stores: [] });
+      const out = [];
+      await Promise.all(Object.values(chainPrices.CHAINS).map(async c => {
+        try {
+          const listed = (await cpStores(c.slug)).filter(st => (chainPrices.cityName(st.city) || st.name) && !chainPrices.notAShop(st));
+          const labels = chainPrices.storeLabels(listed);
+          listed.forEach((st, i) => {
+            const hay = chainPrices.norm([c.name, labels[i], st.name, chainPrices.cityName(st.city), st.address, st.subChainName].filter(Boolean).join(' '));
+            if (words.every(w => hay.includes(w))) {
+              const name = chainPrices.norm(labels[i] + ' ' + (st.name || ''));
+              out.push({ chain: c.slug, chainName: c.name, id: String(st.storeId), label: labels[i], city: chainPrices.cityName(st.city) || '',
+                rank: words.every(w => name.includes(w)) ? 0 : 1 }); // the branch's own name before the chain's or city's
+            }
+          });
+        } catch (e) { console.warn('findStore', c.slug, e.message); }
+      }));
+      out.sort((x, y) => x.rank - y.rank || x.chainName.localeCompare(y.chainName, 'he') || x.label.localeCompare(y.label, 'he'));
+      return res.json({ stores: out.slice(0, 60).map(({ rank, ...st }) => st), more: Math.max(0, out.length - 60) });
     }
     if (op === 'city') { // every chain's branches in the city of the given branch (or &city=)
       const r = await _gpCityStores(chain, req.query.store, req.query.city);

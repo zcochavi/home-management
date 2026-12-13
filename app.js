@@ -11427,7 +11427,7 @@ function _gpSheet(html) {
   requestAnimationFrame(() => ov.classList.add('open'));
   return ov;
 }
-function _gpCloseSheet() { el('gpSheetOv')?.classList.remove('open'); _gpPickFor = null; _gpSheetKind = null; _gpCmp = null; }
+function _gpCloseSheet() { el('gpSheetOv')?.classList.remove('open'); _gpPickFor = null; _gpSheetKind = null; _gpCmp = null; _gpFindQ = ''; _gpFindRes = null; }
 
 // Product picker: choose which product a list item is, once — the item keeps its own name
 function openGpPicker(poolId) {
@@ -11845,6 +11845,7 @@ async function openGpCompareSettings(chain) {
       ${(cmp.stores || []).length ? `<div class="gp-cmp-chosen">${cmp.stores.map(st => `<span class="gp-cmp-chip"><b>${esc(st.chainName || '')}</b> ${esc(st.label || '')}
         <button onclick="_gpToggleCompareStore('${esc(st.chain)}','${esc(st.id)}')" aria-label="הסרה">✕</button></span>`).join('')}</div>` : ''}
       <div class="gp-sheet-sec">הוספת סניף</div>
+      ${_gpFindHtml('cmpset')}
       <div class="gp-chains">${chains.filter((c, i) => _gpAllChains || i < 8 || c.id === ch).map(c => `<button class="gp-chain${c.id === ch ? ' sel' : ''}" onclick="_gpCmpSetFilter='';openGpCompareSettings('${esc(c.id)}')">${esc(c.name)}</button>`).join('')}
         ${!_gpAllChains && chains.length > 8 ? `<button class="gp-chain gp-chain-more" onclick="_gpAllChains=true;openGpCompareSettings()">עוד ${chains.length - 8} רשתות</button>` : ''}</div>
       ${all && all.length > 15 ? `<input class="g-input gp-search" id="gpCmpStoreSearch" value="${esc(_gpCmpSetFilter)}" placeholder="חיפוש לפי עיר או שם הסניף" oninput="_gpCmpSetFilter=this.value;_gpRenderCmpStores()">` : ''}
@@ -11918,6 +11919,58 @@ function _gpToggleClub(id) {
 
 // Settings: prices on/off, the chain and the branch
 const GP_CHAINS_FALLBACK = [{ id: 'hatzi-hinam', name: 'חצי חינם' }];
+// Find a branch by name, street or city in every chain at once — some shops publish their prices in
+// another chain's files (מחסני מזון and מחסני להב are in פרש מרקט's), so their name isn't a chain here
+let _gpFindQ = '', _gpFindRes = null, _gpFindSeq = 0, _gpFindTimer = null;
+function _gpFindHtml(kind) {
+  return `<input class="g-input gp-search gp-find" id="gpFindInput" value="${esc(_gpFindQ)}" placeholder="🔍 חיפוש סניף בכל הרשתות — שם, רחוב או עיר"
+      oninput="_gpFindInput(this.value,'${kind}')">
+    <div class="gp-store-list gp-find-res" id="gpFindRes">${_gpFindResHtml(kind)}</div>`;
+}
+function _gpFindResHtml(kind) {
+  const q = _gpFindQ.trim();
+  if (q.length < 2) return '';
+  if (!_gpFindRes || _gpFindRes.q !== q) return `<div class="gp-muted gp-center">מחפש בכל הרשתות…</div>`;
+  if (_gpFindRes.error) return `<div class="gp-muted gp-center">החיפוש נכשל. נסו שוב.</div>`;
+  if (!_gpFindRes.stores.length) return `<div class="gp-muted gp-center">לא נמצא סניף כזה</div>`;
+  const cfg = _gpCfg() || {};
+  const chosen = new Set(((cfg.compare || {}).stores || []).map(st => st.chain + ':' + st.id));
+  return _gpFindRes.stores.map(st => {
+    const k = st.chain + ':' + st.id, home = st.chain === (cfg.chain || 'hatzi-hinam') && st.id === cfg.store, on = kind === 'cmpset' && chosen.has(k);
+    const mark = home ? '✓' : kind === 'cmpset' ? (on ? '✓' : '+') : '';
+    return `<button class="gp-store${home || on ? ' sel' : ''}" ${kind === 'cmpset' && home ? 'disabled' : ''} onclick="_gpFindPick('${kind}','${esc(st.chain)}','${esc(st.id)}')">
+      <span><b>${esc(st.chainName)}</b> · ${esc(st.label)}${home ? ' <small class="gp-muted">· הסניף שלכם</small>' : ''}</span>${mark ? `<span class="gp-check">${mark}</span>` : ''}</button>`;
+  }).join('') + (_gpFindRes.more ? `<div class="gp-muted gp-center">ועוד ${_gpFindRes.more} — דייקו את החיפוש</div>` : '');
+}
+function _gpFindInput(v, kind) {
+  _gpFindQ = v;
+  clearTimeout(_gpFindTimer);
+  const box = () => el('gpFindRes');
+  if (v.trim().length < 2) { if (box()) box().innerHTML = ''; return; }
+  if (box() && _gpFindRes?.q !== v.trim()) box().innerHTML = _gpFindResHtml(kind);
+  _gpFindTimer = setTimeout(async () => {
+    const q = v.trim(), seq = ++_gpFindSeq;
+    let res;
+    try { const d = await _gpFetch('findStore', { q }); res = { q, stores: d.stores || [], more: d.more || 0 }; }
+    catch (e) { res = { q, stores: [], error: true }; }
+    if (seq !== _gpFindSeq) return; // a newer search is running
+    _gpFindRes = res;
+    if (box()) box().innerHTML = _gpFindResHtml(kind);
+  }, 450);
+}
+async function _gpFindPick(kind, chain, id) {
+  if (!_gpStoresBy[chain]) {
+    try { _gpStoresBy[chain] = await _gpFetch('stores', { chain }); } catch (e) { _alert('לא הצלחנו לטעון את הסניף. נסו שוב.'); return; }
+  }
+  if (kind === 'settings') {
+    _gpSettingsChain = chain;
+    _gpFindQ = ''; _gpFindRes = null;
+    _gpSetStore(id);
+  } else {
+    _gpCmpSetChain = chain; _gpCmpSetFilter = '';
+    _gpToggleCompareStore(chain, id); // re-opens the sheet, with the search and its results kept
+  }
+}
 // "Where do you usually shop?" — in the member's gender (את / אתה; את/ה when not set)
 function _gpWhereQuestion() {
   const g = getMembers().find(m => m.name === S.user)?.gender;
@@ -11937,6 +11990,7 @@ async function openGpSettings(chain) {
     _gpSheet(`
       <div class="gp-sheet-h">${_gpWhereQuestion()}</div>
       <div class="gp-sheet-sub">המחירים ברשימה יהיו לפי הסניף הזה (מהקובץ היומי שהרשת מפרסמת לפי חוק שקיפות המחירים)</div>
+      ${_gpFindHtml('settings')}
       <div class="gp-sheet-sec">רשת</div>
       <div class="gp-chains">${chains.filter((c, i) => _gpAllChains || i < 8 || c.id === ch).map(c => `<button class="gp-chain${c.id === ch ? ' sel' : ''}" onclick="_gpStoreFilter='';openGpSettings('${esc(c.id)}')">${esc(c.name)}</button>`).join('')}
         ${!_gpAllChains && chains.length > 8 ? `<button class="gp-chain gp-chain-more" onclick="_gpAllChains=true;openGpSettings()">עוד ${chains.length - 8} רשתות</button>` : ''}</div>

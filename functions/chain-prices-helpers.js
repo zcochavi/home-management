@@ -175,6 +175,38 @@ function parseStores(xml) {
   })).filter(s => s.storeId);
 }
 
+// The package size: from the product name first ("חומוס 400גרם", "2*200 גרם", "1.5 ליטר") — what the
+// shopper sees — else from the file's Quantity + UnitQty. → { amount, kind: 'g' | 'ml' } or null
+const SIZE_UNITS = [
+  [/^(?:ק"ג|ק״ג|קג|קילוגרם|קילו|kg)/i, 1000, 'g'], [/^(?:גרם|גר'|גר׳|גר`|גר|ג'|ג׳|ג(?![א-ת])|g(?![a-z]))/i, 1, 'g'],
+  [/^(?:מ"ל|מ״ל|מל(?![א-ת])|מיליליטר|ml)/i, 1, 'ml'], [/^(?:ליטר|ליט'|ל'|ל׳|ל(?![א-ת])|l(?![a-z]))/i, 1000, 'ml'],
+];
+function sizeUnit(txt) {
+  const t = String(txt || '').trim();
+  for (const [re, mult, kind] of SIZE_UNITS) if (re.test(t)) return { mult, kind };
+  return null;
+}
+function packSize(name, qty, unitQty) {
+  const re = /(?:(\d+)\s*[*xX×]\s*)?(\d+(?:\.\d+)?)\s*(ק"ג|ק״ג|קג|קילוגרם|קילו|גרם|גר'|גר׳|גר`|גר|ג'|ג׳|ג(?![א-ת])|מ"ל|מ״ל|מל(?![א-ת])|ליטר|ליט'|ל'|ל׳|ל(?![א-ת]))/g;
+  let m, found = null;
+  while ((m = re.exec(String(name || '')))) found = m; // the last size in the name ("2 ליטר 6 יח'" → 2 ליטר)
+  if (found) {
+    const u = sizeUnit(found[3]), n = Number(found[1] || 1) * Number(found[2]) * (u?.mult || 0);
+    if (u && n > 0) return { amount: n, kind: u.kind };
+  }
+  const u = sizeUnit(unitQty);
+  if (u && qty > 0) return { amount: qty * u.mult, kind: u.kind };
+  return null;
+}
+// Price per 100 g / 100 ml, worked out here: chains' own UnitOfMeasurePrice is often off by 10× or
+// 100× (per gram labelled per 100 g, per 100 g labelled per kg). Weighed items are priced per kg already.
+function unitPriceOf(item) {
+  if (item.weighted || !(item.price > 0)) return null;
+  const size = packSize(item.name, item.qty, item.unitQty);
+  if (!size || size.amount < 5 || size.amount > 50000) return null; // not a believable package
+  return { unitPrice: Math.round(item.price / size.amount * 100 * 100) / 100, unit: size.kind === 'g' ? '100 גרם' : '100 מ"ל' };
+}
+
 function parsePrices(xml) {
   return bestRecords(xml, ['Item', 'Product'], f => pick(f, 'itemcode')).map(f => ({
     code: pick(f, 'itemcode'),
@@ -186,7 +218,10 @@ function parsePrices(xml) {
     qty: num(pick(f, 'quantity')),
     unitQty: pick(f, 'unitqty'),
     weighted: pick(f, 'bisweighted', 'isweighted', 'blsweighted') === '1',
-  })).filter(i => i.code && i.name && i.price != null);
+  })).filter(i => i.code && i.name && i.price != null).map(i => {
+    const own = unitPriceOf(i);
+    return own ? { ...i, ...own } : i; // otherwise the chain's own figure, as published
+  });
 }
 
 // The branch whose name / address / city contain every word of the query ("אם המושבות פתח תקווה")
@@ -389,4 +424,4 @@ function promoUseful(desc, deal, price) {
   return promoCost(deal, price, n).applied;
 }
 
-module.exports = { parsePromos, promoCost, promoUseful, sizeTokens, sameCity, notAShop, matchItem, CHAINS, CERBERUS, carrefourFiles, cerberusCsrf, CITY_NAMES, cityName, storeLabel, storeLabels, rankProducts, HATZI_HINAM, listingLinks, parseFilename, sameStore, toText, parseStores, parsePrices, findStore, searchProducts, norm };
+module.exports = { parsePromos, promoCost, promoUseful, sizeTokens, sameCity, notAShop, matchItem, CHAINS, CERBERUS, carrefourFiles, cerberusCsrf, CITY_NAMES, cityName, storeLabel, storeLabels, rankProducts, HATZI_HINAM, listingLinks, parseFilename, sameStore, toText, parseStores, parsePrices, findStore, searchProducts, norm, packSize, unitPriceOf };
