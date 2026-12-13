@@ -205,3 +205,19 @@ test('storeLabels: two branches with one name get their street, or their number'
   assert.deepStrictEqual(labels, ['אקספרס הוד השרון · הבנים 12', 'אקספרס הוד השרון · סוקולוב 40',
     'זכרון יעקב · אקספרס זכרון · סניף 7', 'זכרון יעקב · אקספרס זכרון · סניף 8', 'אקספרס הרצליה']);
 });
+
+test('unitPriceOf: per 100 g / 100 ml from the package size, not the chain\'s own figure', () => {
+  const up = (name, price, qty, unitQty, weighted = false) => cp.unitPriceOf({ name, price, qty, unitQty, weighted });
+  assert.deepStrictEqual(up('חומוס גלילי 400גר', 13.9, 400, 'לא ידוע'), { unitPrice: 3.48, unit: '100 גרם' });
+  assert.deepStrictEqual(up('חומוס זעתר 400גר`', 12.9, 1, 'קילוגרם'), { unitPrice: 3.23, unit: '100 גרם' }); // the name wins over a wrong Quantity
+  assert.deepStrictEqual(up('חומוס 2*200גרם', 12.9, 0, ''), { unitPrice: 3.23, unit: '100 גרם' });
+  assert.deepStrictEqual(up('קוקה קולה 1.5 ל', 9, 1.5, 'ליטר'), { unitPrice: 0.6, unit: '100 מ"ל' });
+  assert.deepStrictEqual(up('מים 6*1.5 ליטר', 15, 0, ''), { unitPrice: 0.17, unit: '100 מ"ל' });
+  assert.deepStrictEqual(up('במבה 80ג\'', 5, 80, 'גרם'), { unitPrice: 6.25, unit: '100 גרם' });
+  assert.deepStrictEqual(up('גבינה', 20, 250, 'גרם'), { unitPrice: 8, unit: '100 גרם' }); // no size in the name: the file's
+  assert.strictEqual(up('לחמניות 12 יח', 10, 12, 'יחידה'), null);
+  assert.strictEqual(up('עגבניות', 7.9, 1, 'קילוגרם', true), null); // weighed: per kg already
+  const [item] = cp.parsePrices(`<Items><Item><ItemCode>7290110579319</ItemCode><ItemName>חומוס גלילי 400גר</ItemName><ItemPrice>13.90</ItemPrice>
+    <UnitOfMeasurePrice>0.03</UnitOfMeasurePrice><UnitOfMeasure>100 גרם</UnitOfMeasure><Quantity>400</Quantity><UnitQty>לא ידוע</UnitQty><bIsWeighted>0</bIsWeighted></Item></Items>`);
+  assert.strictEqual(item.unitPrice, 3.48);
+});
