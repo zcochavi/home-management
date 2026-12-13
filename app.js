@@ -3221,11 +3221,23 @@ function _syncedLegacyKey(h) {
   const code = _kidSyncCodeByName(h._kid);
   return code ? `${code}|${h.date}|${h.subject}` : null;
 }
+// The old-style key holding this item's mark: its exact legacy key, or — for a mark from before the
+// class's shared copy, under a class code the kid no longer has (a class change drops the kid's
+// Webtop code) — the same date and subject under a code no other kid has now
+function _syncedOldKey(h) {
+  const done = familyData?.webtopHomeworkDone || {};
+  const legacy = _syncedLegacyKey(h);
+  if ((legacy && done[legacy]) || !h._shared) return legacy;
+  const tail = `|${h.date}|${h.subject}`;
+  const others = new Set(getKids().filter(k => k !== h._kid).map(k => _kidSyncCodeByName(k)).filter(Boolean).map(String));
+  return Object.keys(done).find(key => done[key] && key.endsWith(tail) && !key.startsWith('hw:')
+    && !others.has(key.slice(0, -tail.length))) || legacy;
+}
 function _syncedDoneVal(h) {
   const done = familyData?.webtopHomeworkDone || {};
   if (done[_syncedDoneKey(h)]) return done[_syncedDoneKey(h)];
-  const legacy = _syncedLegacyKey(h);
-  return legacy ? done[legacy] : undefined;
+  const old = _syncedOldKey(h);
+  return old ? done[old] : undefined;
 }
 // Kids check only their own class's items; parents any
 function _canToggleSynced(h) {
@@ -3234,7 +3246,7 @@ function _canToggleSynced(h) {
   if (h._shared) return classIdFor(getMembers().find(m => m.name === S.user)?.school) === h._cid;
   return _kidSyncCodeByName(S.user) === h.classCode;
 }
-const _syncedToggleCall = h => `toggleWebtopDone('${esc(_syncedDoneKey(h))}','${esc(_syncedLegacyKey(h) || '')}')`;
+const _syncedToggleCall = h => `toggleWebtopDone('${esc(_syncedDoneKey(h))}','${esc(_syncedOldKey(h) || '')}')`;
 // This family's checked synced items for `child`, shaped for the "done homework" section
 function _syncedDoneForChild(child) {
   return _syncedHwForChild(child).filter(h => _syncedDoneVal(h)).map(h => {
