@@ -8972,8 +8972,10 @@ function renderStatic() {
     <option value="high">${t('high')}</option>
     <option value="medium" selected>${t('medium')}</option>
     <option value="low">${t('low')}</option>`;
+  const poolCat = el('poolCatSelect').value; // keep the category picked in the add popup through a redraw
   el('poolCatSelect').innerHTML = getGroceryCats().map(c =>
     `<option value="${esc(c.name)}">${c.emoji} ${esc(c.name)}</option>`).join('');
+  if (_poolAddOpen && poolCat && getGroceryCats().some(c => c.name === poolCat)) el('poolCatSelect').value = poolCat;
   _buildSoftDd('ddPoolCat', 'poolCatSelect');
   el('hwSubject').innerHTML = getSubjects().map(s =>
     `<option value="${esc(s.name)}">${esc(subjectLabel(s.name))}</option>`).join('');
@@ -8983,7 +8985,7 @@ function renderStatic() {
 
 function applyRoleUI() {
   _updatePoolFab();
-  el('poolAddForm').style.display = 'none';
+  if (!_poolAddOpen) el('poolAddForm').style.display = 'none'; // (open in its popup: a sync's redraw leaves it)
 }
 
 // ════════════════════════════════════════
