@@ -3452,13 +3452,29 @@ exports.gcalRefreshToken = gcalCallable(async (data, context) => {
   const ref = gcalDocRef(context, data?.member);
   const snap = await ref.get();
   if (!snap.exists) throw new functions.https.HttpsError('failed-precondition', 'not-connected', { googleError: 'no_saved_token' });
+  if (!snap.data().refreshToken) {
+    // Google refused this connection earlier: report why and when, not just "nothing saved"
+    const r = snap.data().revoked || {};
+    const when = r.at?.toDate ? r.at.toDate().toISOString().slice(0, 10) : '?';
+    throw new functions.https.HttpsError('failed-precondition', 'not-connected',
+      { googleError: `revoked ${when}: ${r.error || 'unknown'}${r.description ? ' — ' + r.description : ''}` });
+  }
   const { ok, json } = await googleTokenRequest({
     refresh_token: snap.data().refreshToken, grant_type: 'refresh_token',
   });
   if (!ok || !json.access_token) {
     console.error('gcalRefreshToken failed:', json.error, json.error_description);
-    if (json.error === 'invalid_grant') await ref.delete(); // revoked / expired — user must reconnect
-    throw new functions.https.HttpsError('failed-precondition', 'not-connected', { googleError: String(json.error || 'unknown') });
+    if (json.error === 'invalid_grant') {
+      // Revoked / expired: the user must reconnect. Drop the dead token but keep Google's reason,
+      // so later attempts can say why (e.g. a 7-day expiry while the OAuth app is in Testing).
+      await ref.set({
+        revoked: { error: String(json.error), description: String(json.error_description || '').slice(0, 200),
+          at: admin.firestore.FieldValue.serverTimestamp() },
+        refreshToken: admin.firestore.FieldValue.delete(),
+      }, { merge: true });
+    }
+    throw new functions.https.HttpsError('failed-precondition', 'not-connected',
+      { googleError: String(json.error || 'unknown') + (json.error_description ? ' — ' + String(json.error_description).slice(0, 200) : '') });
   }
   return { accessToken: json.access_token, expiresIn: json.expires_in || 3600 };
 });
@@ -3466,7 +3482,7 @@ exports.gcalRefreshToken = gcalCallable(async (data, context) => {
 exports.gcalDisconnect = gcalCallable(async (data, context) => {
   const ref = gcalDocRef(context, data?.member);
   const snap = await ref.get();
-  if (snap.exists) {
+  if (snap.exists && snap.data().refreshToken) {
     try {
       await fetch('https://oauth2.googleapis.com/revoke', {
         method: 'POST',
@@ -3474,8 +3490,8 @@ exports.gcalDisconnect = gcalCallable(async (data, context) => {
         body: new URLSearchParams({ token: snap.data().refreshToken }).toString(),
       });
     } catch (e) { console.warn('gcalDisconnect revoke failed:', e.message); }
-    await ref.delete();
   }
+  if (snap.exists) await ref.delete();
   return { ok: true };
 });
 

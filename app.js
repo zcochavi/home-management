@@ -3616,7 +3616,7 @@ function _gcalTokRestore() {
   } catch(e) { return false; }
 }
 // Why the persistent (server-side) connection failed — shown on the calendar bar so it isn't silent
-function _gcalErrText(e) { return String(e?.details?.googleError || e?.message || e?.code || 'unknown').slice(0, 60); }
+function _gcalErrText(e) { return String(e?.details?.googleError || e?.message || e?.code || 'unknown').slice(0, 160); }
 // Ask the server for a fresh access token using the stored refresh token (no popup, no tap needed)
 async function _gcalServerRefresh() {
   if (!fbFunctions) gcal.serverFailed = true;
@@ -12251,7 +12251,8 @@ function _syncGrocerySuggest() {
   const bulb = el('gsuggBulb'), drawer = el('gsuggDrawer');
   if (!bulb || !drawer) return;
   const card = document.querySelector('#grocerySuggestEl .gsugg-card');
-  const n = Number(card?.dataset.n || 0);
+  // nothing to remind about while the list is empty — the empty text offers the auto list instead
+  const n = !(S.shoppingList?.length || S.inCart?.length) ? 0 : Number(card?.dataset.n || 0);
   if (!n) _gsuggOpen = false;
   bulb.style.display = n ? '' : 'none';
   el('gsuggBadge').textContent = n || '';
@@ -12373,14 +12374,14 @@ const _smartFillReady = () => isParent() && !!_purchaseLog && (_purchaseLog.trip
 // The smart fill as a link: on top of a list that has items (nothing to add: nothing shown)…
 function _smartFillBtnHtml() {
   if (!_smartFillReady()) return '';
-  return `<div class="gfill-bar"><button class="gfill-link" onclick="smartFillList()">✨ ${getLang() === 'he' ? 'מלא לי את הרשימה' : 'Fill the list for me'}</button></div>`;
+  return `<div class="gfill-bar"><button class="gfill-link" onclick="smartFillList()">✨ ${getLang() === 'he' ? 'השלמה אוטומטית' : 'Auto-fill the list'}</button></div>`;
 }
 // …and in the empty list's text, next to "add from the pool" (which opens the pool)
 function _groceryEmptyHtml() {
   const he = getLang() === 'he';
   const pool = `<button class="gempty-link" onclick="switchGrocerySection('pool')">${he ? 'מהמאגר' : 'the pool'}</button>`;
-  const fill = _smartFillReady() ? `<div class="gempty-line">${he ? 'או' : 'or'} <button class="gempty-link gfill-link" onclick="smartFillList()">✨ ${he ? 'מלא לי את הרשימה' : 'fill the list for me'}</button>${he ? ' לפי מה שאתם קונים בדרך כלל' : ' from what you usually buy'}</div>` : '';
-  return `<div class="empty gempty"><div class="gempty-line">${he ? 'הרשימה ריקה — הוסף פריטים ' + pool : 'List is empty — add items from ' + pool}</div>${fill}</div>`;
+  const fill = _smartFillReady() ? `<div class="gempty-line">${he ? 'או' : 'or'} <button class="gempty-link gfill-link" onclick="smartFillList()">✨ ${he ? 'הרכבת רשימה אוטומטית' : 'build the list automatically'}</button>${he ? ' לפי מה שאתם קונים בדרך כלל' : ' from what you usually buy'}</div>` : '';
+  return `<div class="empty gempty"><div class="gempty-line">${he ? 'הרשימה ריקה — הוסיפו פריטים ' + pool : 'List is empty — add items from ' + pool}</div>${fill}</div>`;
 }
 // The tap: a popup of everything it would add, all ticked. Untick what isn't needed — those aren't
 // offered again until "סיימתי לקנות"
@@ -15926,7 +15927,7 @@ function _tutDefs() {
         },
         {
           sel: '.gfill-link',
-          title: '✨ מלא לי את הרשימה',
+          title: '✨ רשימה אוטומטית',
           text: 'לחיצה אחת מציעה למלא את הרשימה במה שכנראה צריך הפעם — לפי כל כמה זמן אתם קונים כל מוצר, עונות השנה ומה שלא נקנה בפעם הקודמת.\nכל פריט שנוסף מסומן ב-✨, ואפשר לבטל מיד.',
           before: () => switchGrocerySection('shopping'),
           when: () => !!_smartFillBtnHtml(),
