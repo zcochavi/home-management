@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const out  = join(root, 'mobile', 'www');
 const files = [
-  'index.html', 'app.js', 'styles.css', 'manifest.json', 'firebase-messaging-sw.js',
+  'index.html', 'privacy.html', 'app.js', 'styles.css', 'manifest.json', 'firebase-messaging-sw.js',
   'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'logo-mark.svg', '_ver.json',
 ];
 const dirs = ['event-icons'];
@@ -30,6 +30,8 @@ writeFileSync(indexPath, html.replace('<head>', '<head>\n  <script src="capacito
 // latest APK on the android-latest release to tell whether a newer version is out
 let sha = (process.env.GITHUB_SHA || '').trim();
 if (!sha) { try { sha = execSync('git rev-parse HEAD', { cwd: root }).toString().trim(); } catch (e) {} }
-writeFileSync(join(out, '_build.json'), JSON.stringify({ builtAt: new Date().toISOString(), sha }));
+// The Google Play build (ANDROID_STORE_BUILD=1) shows its version and never offers the APK download
+const store = process.env.ANDROID_STORE_BUILD === '1' ? { store: true, version: process.env.ANDROID_VERSION_NAME || '' } : {};
+writeFileSync(join(out, '_build.json'), JSON.stringify({ builtAt: new Date().toISOString(), sha, ...store }));
 
 console.log(`copied web app into ${out}`);

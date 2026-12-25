@@ -4173,7 +4173,22 @@ function closeMgmt() { el('mgmtScreen').classList.add('hidden'); }
 
 function openTerms()    { el('termsScreen').classList.remove('hidden'); }
 function closeTerms()   { el('termsScreen').classList.add('hidden'); }
-function openPrivacy()  { el('privacyScreen').classList.remove('hidden'); }
+// The policy's text is one file, privacy.html: the public page Google Play links to, bundled in the app too
+async function openPrivacy() {
+  el('privacyScreen').classList.remove('hidden');
+  const box = el('privacyBody');
+  if (box.childElementCount) return;
+  box.textContent = 'טוען…';
+  try {
+    const r = await fetch('privacy.html');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    box.innerHTML = new DOMParser().parseFromString(await r.text(), 'text/html').getElementById('policy').innerHTML;
+  } catch (e) {
+    console.warn('privacy:', e);
+    box.innerHTML = '';
+    box.append('הטעינה נכשלה. סגרו ונסו שוב.');
+  }
+}
 function closePrivacy() { el('privacyScreen').classList.add('hidden'); }
 
 async function hardRefreshApp() {
@@ -4205,6 +4220,7 @@ function renderMgmt() {
   if (appUpdateCard) appUpdateCard.style.display = _isNativeApp() ? 'none' : '';
   renderPushTestCard(); // app only
   renderFingerprintCard();
+  renderDeleteAccountCard();
   // Webtop / Mashov now live in "connected apps"; family settings keeps a pointer to them
   const schoolHint = el('mgmtSchoolAppsHint');
   if (schoolHint) schoolHint.style.display = isParent() && _anySyncEnabled() ? '' : 'none';
@@ -4229,6 +4245,55 @@ function copyWebtopCode() {
     const btn = document.querySelector('#mgmtWebtopCard .mgmt-add-btn');
     if (btn) { btn.textContent = '✓'; setTimeout(() => { btn.textContent = '⎘'; }, 1500); }
   }).catch(() => {});
+}
+
+// ── Delete account ───────────────────────
+// The owner's account holds the family, so the family goes with it; a parent who joined deletes
+// only themselves. The server (deleteOwnAccount) does the work. Kids never see the settings.
+function renderDeleteAccountCard() {
+  const card = el('mgmtDeleteCard');
+  if (!card) return;
+  card.style.display = isParent() && !isAdmin() ? '' : 'none';
+  el('deleteAccountHint').textContent = _isOwner()
+    ? 'מחיקה לצמיתות של החשבון ושל כל נתוני המשפחה, לכל בני המשפחה.'
+    : 'מחיקה לצמיתות של החשבון והפרופיל שלך. הנתונים המשותפים נשארים במשפחה.';
+}
+async function deleteMyAccount() {
+  if (!fbAuth?.currentUser || !isParent() || isAdmin()) return;
+  const owner = _isOwner();
+  const fam = esc(familyData?.familyName || '');
+  const ok = await _confirm(owner
+    ? `<b>⚠️ למחוק את החשבון ואת משפחת "${fam}"?</b><br><br>` +
+      `כל הנתונים של ${getMembers().length} בני המשפחה יימחקו לצמיתות: פרופילים, משימות, רשימות, שיעורי בית, אירועים וחיבורים. ` +
+      `כל המכשירים המחוברים ינותקו.<br><br>לא ניתן לשחזר את המחיקה.`
+    : `<b>⚠️ למחוק את החשבון שלך?</b><br><br>` +
+      `הפרופיל "${esc(S.user)}", חשבון הכניסה והחיבורים שלך יימחקו לצמיתות. ` +
+      `המשימות, הרשימות והנתונים המשותפים יישארו במשפחת "${fam}".<br><br>לא ניתן לשחזר את המחיקה.`,
+    { danger: true, okLabel: 'המשך' });
+  if (!ok) return;
+  const word = 'מחיקה';
+  const typed = await _promptText(`לאישור סופי, הקלידו: ${word}`, '', { okLabel: 'מחק לצמיתות', danger: true });
+  if (typed === null) return;
+  if (typed.trim() !== word) { showToast('המילה לא תואמת — שום דבר לא נמחק'); return; }
+
+  const btn = el('deleteAccountBtn');
+  btn.disabled = true; btn.textContent = '⏳ מוחק…';
+  // Nothing on this device may write to the account while it's being deleted
+  await stopPresence();
+  try {
+    await firebase.app().functions().httpsCallable('deleteOwnAccount', { timeout: 300000 })({ confirm: true });
+  } catch (e) {
+    console.error('deleteOwnAccount:', e);
+    btn.disabled = false; btn.textContent = 'מחיקת החשבון…';
+    if (S.user) initPresence();
+    await _alert('המחיקה לא הושלמה. בדקו את החיבור לאינטרנט ונסו שוב.');
+    return;
+  }
+  await fbAuth.signOut().catch(() => {});
+  try { localStorage.clear(); sessionStorage.clear(); } catch (e) {}
+  closeMgmt();
+  await _alert('✓ החשבון נמחק.');
+  location.replace(location.origin + location.pathname);
 }
 
 // ── Members ──────────────────────────────
@@ -8439,6 +8504,8 @@ async function _renderAppVersion() {
   if (!_appVer) { box.textContent = ''; return; }
   const built = new Date(_appVer.builtAt);
   const line = `${isHe ? 'גרסת האפליקציה' : 'App version'} · ${_fmtVerDate(built)}`;
+  // Installed from Google Play: updates come from Play, which doesn't allow pointing to an APK
+  if (_appVer.store) { box.innerHTML = `<div>${isHe ? 'גרסת האפליקציה' : 'App version'} · <span dir="ltr">${esc(_appVer.version || '')}</span></div>`; return; }
   box.innerHTML = `<div>${line}</div><div class="drawer-version-state">${isHe ? 'בודק עדכונים…' : 'Checking for updates…'}</div>`;
   if (_appVerLatest === undefined || Date.now() - _appVerLatestAt > 5 * 60e3) { // at most every 5 minutes
     _appVerLatestAt = Date.now();
@@ -9885,14 +9952,14 @@ function _alert(msg, opts = {}) {
   return new Promise(res => { _cmodalResolve = res; });
 }
 
-function _promptText(label, defaultValue = '') {
+function _promptText(label, defaultValue = '', opts = {}) {
   const ov = _cmodalEl();
   ov.innerHTML = `<div class="cmodal-box" onclick="event.stopPropagation()">
     <div class="cmodal-msg">${esc(label)}</div>
     <input id="_cmodalInput" class="add-input" type="text" value="${esc(defaultValue)}" style="margin:8px 0 4px;font-size:15px;width:100%;box-sizing:border-box"
       onkeydown="if(event.key==='Enter'){const v=this.value.trim();if(v)_cmodalClose(v);}if(event.key==='Escape')_cmodalClose(null)">
     <div class="cmodal-btns">
-      <button class="cmodal-btn cmodal-ok" onclick="const v=document.getElementById('_cmodalInput').value.trim();if(v)_cmodalClose(v)">שמור</button>
+      <button class="cmodal-btn cmodal-ok${opts.danger ? ' cmodal-danger' : ''}" onclick="const v=document.getElementById('_cmodalInput').value.trim();if(v)_cmodalClose(v)">${opts.okLabel || 'שמור'}</button>
       <button class="cmodal-btn cmodal-cancel" onclick="_cmodalClose(null)">ביטול</button>
     </div>
   </div>`;

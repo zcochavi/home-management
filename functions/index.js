@@ -778,6 +778,9 @@ exports.updatePresence = functions.https.onCall(async (data, context) => {
   const { familyUid, memberName, familyName, role, online } = data;
   if (!familyUid || !memberName) throw new functions.https.HttpsError('invalid-argument', 'Missing fields');
   const docId = familyUid + '_' + memberName;
+  // Going offline never creates the record: other devices of a deleted account sign out right
+  // after the deletion, and would bring its presence back
+  if (online === false && !(await db.collection('presence').doc(docId).get()).exists) return { ok: true };
   await db.collection('presence').doc(docId).set({
     familyUid, memberName, familyName: familyName || '', role: role || 'parent',
     online: online !== false,
@@ -2127,70 +2130,21 @@ exports.onAdminMessageCreated = functions.firestore
     }
   });
 
-// Deletes a family and everything that hangs off it. Shared by adminDeleteFamily and
-// deleteOwnFamily. Returns the family name, or null when the family doesn't exist.
-async function deleteFamilyData(familyUid, { deleteOwnerAuth }) {
-  const famRef  = db.collection('families').doc(familyUid);
-  const famSnap = await famRef.get();
-  if (!famSnap.exists) return null;
-  const famData = famSnap.data();
-  const familyName = famData.familyName || familyUid;
-  const members = famData.members || [];
+// Everything that hangs off a family or an account, in one place: account-deletion.js
+const accountDeletion = require('./account-deletion');
+const deletion = accountDeletion.createDeletion({
+  db, auth: admin.auth(), firestore: admin.firestore, fetch: (...args) => fetch(...args),
+});
+const DELETION_OPTS = { timeoutSeconds: 300, memory: '512MB' };
 
-  // 1. Remove kid class memberships using direct paths (avoids collectionGroup index)
-  const kids = members.filter(m => m.role === 'kid' && m.school?.city && m.school?.grade);
-  await Promise.all(kids.map(async kid => {
-    const classId = classIdFor(kid.school);
-    if (!classId) return;
-    const memberDocId = classMemberDocId(familyUid, kid.name);
-    await db.collection('schoolClasses').doc(classId)
-      .collection('members').doc(memberDocId).delete().catch(() => {});
-  }));
-
-  // 2. Delete presence docs (keyed as familyUid_memberName)
-  await Promise.all(members.map(m =>
-    db.collection('presence').doc(familyUid + '_' + m.name).delete().catch(() => {})
-  ));
-
-  // 3. Delete join codes (family code + members' personal codes) and their invite Auth accounts
-  const codes = [famData.familyCode, ...members.map(m => m.joinCode)].filter(Boolean);
-  await Promise.all(codes.map(async code => {
-    await db.collection('joinCodes').doc(code).delete().catch(() => {});
-    try {
-      const inviteUser = await admin.auth().getUserByEmail((code + '@fh.familyhub').toLowerCase()).catch(() => null);
-      if (inviteUser) {
-        await db.collection('uidToFamily').doc(inviteUser.uid).delete().catch(() => {});
-        await admin.auth().deleteUser(inviteUser.uid);
-      }
-    } catch(e) { console.warn('deleteInviteAuth:', code, e.message); }
-  }));
-
-  // 4. Unmap every account that joined this family, and drop its public list shares
-  for (const col of ['uidToFamily', 'publicShares']) {
-    const snap = await db.collection(col).where('familyUid', '==', familyUid).get();
-    await Promise.all(snap.docs.map(d => d.ref.delete().catch(() => {})));
-  }
-
-  // 5. Delete the family doc and all its subcollections (lists, fcmTokens, notifications, ...)
-  await db.recursiveDelete(famRef);
-
-  // 6. Delete family owner Auth account
-  if (deleteOwnerAuth) {
-    await admin.auth().deleteUser(familyUid).catch(e =>
-      console.warn('deleteOwnerAuth:', familyUid, e.message)
-    );
-  }
-  return familyName;
-}
-
-exports.adminDeleteFamily = functions.https.onCall(async (data, context) => {
+exports.adminDeleteFamily = functions.runWith(DELETION_OPTS).https.onCall(async (data, context) => {
   if (context.auth?.uid !== ADMIN_UID)
     throw new functions.https.HttpsError('permission-denied', 'Admins only');
   const { familyUid } = data;
   if (!familyUid) throw new functions.https.HttpsError('invalid-argument', 'Missing familyUid');
   if (familyUid === ADMIN_UID) throw new functions.https.HttpsError('invalid-argument', 'Cannot delete admin family');
 
-  const familyName = await deleteFamilyData(familyUid, { deleteOwnerAuth: true });
+  const familyName = await deletion.deleteFamily(familyUid, { deleteOwnerAuth: true });
   if (familyName === null) throw new functions.https.HttpsError('not-found', 'Family not found');
 
   console.log(`adminDeleteFamily: deleted ${familyUid} (${familyName})`);
@@ -2200,14 +2154,32 @@ exports.adminDeleteFamily = functions.https.onCall(async (data, context) => {
 // A family owner deletes their own family so their account can join another family instead
 // (an account either owns a family or is a member of one, never both). The owner's Auth
 // account is kept — they go on signing in with it as a member of the family they join.
-exports.deleteOwnFamily = functions.https.onCall(async (data, context) => {
+exports.deleteOwnFamily = functions.runWith(DELETION_OPTS).https.onCall(async (data, context) => {
   const uid = context.auth?.uid;
   if (!uid) throw new functions.https.HttpsError('unauthenticated', 'Sign in first');
   if (uid === ADMIN_UID) throw new functions.https.HttpsError('invalid-argument', 'Cannot delete admin family');
 
-  const familyName = await deleteFamilyData(uid, { deleteOwnerAuth: false });
+  const familyName = await deletion.deleteFamily(uid, { deleteOwnerAuth: false });
   if (familyName !== null) console.log(`deleteOwnFamily: deleted ${uid} (${familyName})`);
   return { ok: true, familyName };
+});
+
+// Settings → "delete account". The family's owner deletes the family with their account; a parent
+// who joined deletes only themselves. A kid's sign-in can't: their details are the parents' to remove.
+exports.deleteOwnAccount = functions.runWith(DELETION_OPTS).https.onCall(async (data, context) => {
+  const uid = context.auth?.uid;
+  if (!uid) throw new functions.https.HttpsError('unauthenticated', 'Sign in first');
+  if (uid === ADMIN_UID) throw new functions.https.HttpsError('failed-precondition', 'Cannot delete the admin account');
+  if (data?.confirm !== true) throw new functions.https.HttpsError('invalid-argument', 'Not confirmed');
+  try {
+    const { kind } = await deletion.deleteAccount(uid);
+    console.log(`deleteOwnAccount: ${kind} ${uid}`);
+    return { ok: true, kind };
+  } catch (e) {
+    if (e instanceof accountDeletion.DeletionError) throw new functions.https.HttpsError(e.code, e.message);
+    console.error('deleteOwnAccount failed:', uid, e);
+    throw new functions.https.HttpsError('internal', 'Deletion did not finish');
+  }
 });
 
 exports.adminResetFamily = functions.https.onCall(async (data, context) => {

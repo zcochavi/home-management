@@ -20,6 +20,8 @@ Run through this before any significant deploy (major refactor, new feature, Clo
 - [ ] **Sign-in on a fresh device as a joined account** — clear site data, sign in with a joined email or Google account; verify it lands in the joined family (not signed out)
 - [ ] **Connect Google later** — join with a personal parent code only (no Google); open the hamburger menu → "חבר חשבון Google"; verify the page reloads into the same family as the same member, and that after sign-out "המשך עם Google" returns there. The menu item is hidden for the owner, for kids, and once connected
 - [ ] **Admin delete family** — (shares code with the above) delete a test family from the admin panel; verify doc, lists, join codes and owner Auth account are removed
+- [ ] **Delete account (owner)** — automated: `cd rules-tests && npm test`. By hand, with a test family: Settings → "מחיקת חשבון"; a wrong word deletes nothing; confirming returns to the welcome screen, a second signed-in device is signed out, and the same email can sign up again. The card is hidden for the admin account
+- [ ] **Delete account (joined parent)** — the hint and prompt say only you are deleted; afterwards the family still has its lists and other members, and your profile is gone
 - [ ] **Membership can't be forged** — automated: `cd rules-tests && npm install && npm test` (needs Java). By hand: signed in with an unrelated account, `firebase.firestore().collection('uidToFamily').doc(firebase.auth().currentUser.uid).set({familyUid:'<another family uid>'})` in the console is denied, and so is listing `joinCodes`
 - [ ] **Refresh after join** — refresh the page after joining; verify it loads correctly (no infinite spinner, no blank page)
 - [ ] **Sign out** — sign out; verify auth screen appears
@@ -41,6 +43,7 @@ Run through this before any significant deploy (major refactor, new feature, Clo
 - [ ] **New event form** — tapping the FAB opens the form and hides the FAB; cancel or publish brings it back. "✋ אישורי הגעה" is checked only when the type is יום הולדת and flips when the type changes. The note is a multi-line textarea and its line breaks show on the card
 - [ ] **Birthday celebrant picker** — names show in a grid (2 columns on phones, 3 on wider screens) that scrolls inside a box. "בנים בלבד" shows only boys and "בנות בלבד" only girls (kids with no gender set show under both); switching hides and unchecks kids that no longer fit. Choosing grade or school scope hides the picker and saves no celebrants
 - [ ] **Link a list to an event** — pick a list in "🔗 קישור לרשימה" — only active (not archived) "תכנון אירוע" lists appear; a list without a "🙋 מי מביא מה" link gets one, a list that has one reuses it. The card shows a button that opens the guest view of that list
+- [ ] **Google Play build** — Actions → Build Android app → Run workflow with "release" ticked; the menu shows the version number with no update link
 - [ ] **Share links in the Android app** — in the app, create a list share link, share a family/kid/spouse invite, and open an event's linked list; every link starts with https://zcochavi.github.io/home-management/ (never localhost)
 - [ ] **Pending notification** — committee/admin receives notification (not the submitter)
 - [ ] **Approve event** — committee member approves; event appears in community; submitter receives approval notification
