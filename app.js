@@ -4391,6 +4391,7 @@ function renderMgmtMembers() {
           </select>
           <input class="auth-input" id="mgmtEditClassNum_${i}" placeholder="כיתה (מספר/שם)" value="${esc(m.school?.classNum||'')}" style="flex:1" maxlength="20" ${!m.school?.name ? 'disabled' : ''}>
         </div>
+        ${_classNoticeHtml()}
       </div>
       <div style="display:flex;gap:8px;align-items:center">
         <button class="auth-btn-main" style="padding:8px 16px;width:auto" onclick="saveMgmtEdit(${i},'${esc(m.name)}')">✓ שמור</button>
@@ -4459,6 +4460,7 @@ function setMgmtNewRole(role) {
   const section = el('mgmtNewKidSection');
   if (section) {
     section.style.display = role === 'kid' ? 'block' : 'none';
+    el('mgmtNewClassNotice').innerHTML = _classNoticeHtml();
     const gradeEl = el('mgmtEditGrade_new');
     if (gradeEl && !gradeEl.options.length)
       gradeEl.innerHTML = GRADE_OPTIONS.map(g => `<option value="${g}">${g ? 'כיתה ' + g : 'כיתה...'}</option>`).join('');
@@ -4993,6 +4995,12 @@ function purgeKidHomework(kidName, members, oldWebtopCode) {
     // copy — after a school merge it's the same class under another name)
   }
   return extra;
+}
+
+// Shown wherever a parent puts a kid in a class: what registerInClass (below) lets the class's other
+// families see. Keep the two, and section 2 of privacy.html, in step.
+function _classNoticeHtml() {
+  return `<div class="class-notice"><span aria-hidden="true">👥</span><span>המשפחות האחרות בכיתה יראו את שם הילד/ה, שם המשפחה, המין ותאריך הלידה. <button type="button" onclick="openPrivacy()">מדיניות הפרטיות</button></span></div>`;
 }
 
 async function registerInClass(kidName, school) {
@@ -13010,6 +13018,7 @@ function _renderHwSchoolSuggest(kidName) {
     </div>` : ''}
     <div class="hw-school-sugg-sub">${cur.city ? (kind === 'spelling' ? 'אותו בית ספר ואותה כיתה — רק כתוב אחרת. לעדכן?' : 'זה שונה ממה שרשום אצלנו — לעדכן?') : `לעדכן את פרטי בית הספר? כך ${esc(kidName)} ${g('מצטרף','מצטרפת','מצטרף/ת')} לכיתה ב-FamilyHub.`}
       <button class="hw-school-why" onclick="_schoolChangeWhy('${esc(kidName)}')">מה זה אומר?</button></div>
+    ${kind === 'spelling' ? '' : _classNoticeHtml()}
     <div class="hw-school-sugg-btns">
       <button class="hw-resync-btn" onclick="_applySyncedSchool('${esc(kidName)}')">✓ עדכון</button>
       <button class="hw-wiz-later" onclick="_dismissSchoolSuggest('${esc(kidName)}','${esc(sig)}')">לא עכשיו</button>
