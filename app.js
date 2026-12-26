@@ -2073,7 +2073,7 @@ async function renderPendingPanel() {
     el('ppSchoolsList').innerHTML = loading;
   }
   try {
-    const fetches = [fbDb.collectionGroup('pendingEvents').get()];
+    const fetches = [_getPendingEvents(admin)];
     if (admin) {
       fetches.push(
         fbDb.collection('committeeApplications').where('status','==','pending').get(),
@@ -2184,11 +2184,23 @@ async function renderPendingPanel() {
     }
   }
 }
+// Events waiting for approval: every class's for the admin, their own classes' for a committee parent
+async function _getPendingEvents(admin) {
+  if (admin) return fbDb.collectionGroup('pendingEvents').get();
+  const cids = new Set([
+    ...getMembers().filter(m => m.role === 'kid').map(m => classIdFor(m.school)),
+    ...(familyData?.committeeClasses || []), ..._memberCommitteeClasses(_myMember()),
+  ].filter(c => c && c !== '*' && isCommitteeFor(c)));
+  const snaps = await Promise.all([...cids].map(cid =>
+    fbDb.collection('schoolClasses').doc(cid).collection('pendingEvents').get()
+      .catch(e => { console.warn('pendingEvents:', cid, e.code); return { docs: [] }; })));
+  return { docs: snaps.flatMap(x => x.docs) };
+}
 async function _fetchPendingBadge() {
   if (!isCommittee() || !fbDb) return;
   try {
     const admin = isAdmin() && !isKid();
-    const fetches = [fbDb.collectionGroup('pendingEvents').get()];
+    const fetches = [_getPendingEvents(admin)];
     if (admin) {
       fetches.push(
         fbDb.collection('committeeApplications').where('status','==','pending').get(),
@@ -4745,40 +4757,10 @@ function isNewSchool(city, schoolName) {
 
 async function requestNewSchool(kidName, school, requestType) {
   // requestType: 'city' | 'school'
-  // Check if a pending request already exists for this city+school combo
-  const q = await fbDb.collection('pendingSchools')
-    .where('city', '==', school.city.trim())
-    .where('schoolName', '==', (school.name||'').trim())
-    .where('status', '==', 'pending')
-    .get();
-
-  const newFamily = { familyUid: S.uid, kidName, school };
-  let pendingId;
-
-  if (!q.empty) {
-    // Add this family to existing pending request
-    pendingId = q.docs[0].id;
-    await fbDb.collection('pendingSchools').doc(pendingId).update({
-      pendingFamilies: firebase.firestore.FieldValue.arrayUnion(newFamily),
-    });
-  } else {
-    // Create new pending request
-    const newReq = {
-      type: requestType,
-      city: school.city.trim(),
-      schoolName: (school.name || '').trim(),
-      requestedBy: { familyUid: S.uid, firstName: S.user, familyName: familyData?.familyName || '' },
-      pendingFamilies: [newFamily],
-      status: 'pending',
-      createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-    };
-    if (requestType === 'city') {
-      newReq.cityStatus   = 'pending';
-      newReq.schoolStatus = 'pending';
-    }
-    const ref = await fbDb.collection('pendingSchools').add(newReq);
-    pendingId = ref.id;
-  }
+  // The server joins a request already waiting for the same school, or opens a new one
+  const pendingId = (await fbFunctions.httpsCallable('requestSchool')({
+    type: requestType, kidName, school, memberName: S.user,
+  })).data.id;
 
   // Mark schoolPending on the member in the family doc
   const members = getMembers().map(m => {

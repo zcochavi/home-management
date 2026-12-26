@@ -573,6 +573,38 @@ exports.onApplicationUpdated = functions.firestore
     }
   });
 
+// A parent asks for a city / school that isn't listed. Requests name other families' kids, so only
+// the server looks for one that's already waiting for the same school. type: 'city' | 'school'.
+exports.requestSchool = functions.https.onCall(async (data, context) => {
+  const uid = context.auth?.uid;
+  if (!uid) throw new functions.https.HttpsError('unauthenticated', 'Login required');
+  const { type, kidName, school, memberName } = data || {};
+  const str = v => String(v || '').trim().slice(0, 100);
+  if (!['city', 'school'].includes(type) || !str(school?.city)) throw new functions.https.HttpsError('invalid-argument', 'Missing fields');
+  const own = await db.collection('families').doc(uid).get();
+  const familyUid = own.exists ? uid : (await db.collection('uidToFamily').doc(uid).get()).data()?.familyUid;
+  const fam = own.exists ? own.data() : familyUid ? (await db.collection('families').doc(familyUid).get()).data() : null;
+  if (!(fam?.members || []).some(m => m.name === kidName && m.role === 'kid')) throw new functions.https.HttpsError('permission-denied', 'Not your kid');
+
+  const place = { city: str(school.city), schoolName: str(school.name) };
+  const entry = { familyUid, kidName, school: { city: place.city, name: place.schoolName, grade: str(school.grade), classNum: str(school.classNum) } };
+  const same = await db.collection('pendingSchools').where('city', '==', place.city)
+    .where('schoolName', '==', place.schoolName).where('status', '==', 'pending').limit(1).get();
+  if (!same.empty) {
+    await same.docs[0].ref.update({ pendingFamilies: admin.firestore.FieldValue.arrayUnion(entry) });
+    return { id: same.docs[0].id };
+  }
+  const ref = await db.collection('pendingSchools').add({
+    type, ...place,
+    requestedBy: { familyUid, firstName: str(memberName), familyName: fam.familyName || '' },
+    pendingFamilies: [entry],
+    status: 'pending',
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    ...(type === 'city' ? { cityStatus: 'pending', schoolStatus: 'pending' } : {}),
+  });
+  return { id: ref.id };
+});
+
 exports.onPendingSchoolCreated = functions.firestore
   .document('pendingSchools/{reqId}')
   .onCreate(async (snap, ctx) => {

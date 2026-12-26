@@ -22,6 +22,8 @@ Run through this before any significant deploy (major refactor, new feature, Clo
 - [ ] **Admin delete family** — (shares code with the above) delete a test family from the admin panel; verify doc, lists, join codes and owner Auth account are removed
 - [ ] **Delete account (owner)** — automated: `cd rules-tests && npm test`. By hand, with a test family: Settings → "מחיקת חשבון"; a wrong word deletes nothing; confirming returns to the welcome screen, a second signed-in device is signed out, and the same email can sign up again. The card is hidden for the admin account
 - [ ] **Delete account (joined parent)** — the hint and prompt say only you are deleted; afterwards the family still has its lists and other members, and your profile is gone
+- [ ] **Class data is only for the class** — automated: `cd rules-tests && npm test`. By hand after a rules deploy: the community and homework tabs load for a parent, a joined parent and a kid; adding a kid to a class shows the class; a committee parent sees requests waiting for approval; the admin panel's lists load
+- [ ] **New school request** — give a kid a school that isn't listed; the admin gets the request (one per school, however many families ask)
 - [ ] **Membership can't be forged** — automated: `cd rules-tests && npm install && npm test` (needs Java). By hand: signed in with an unrelated account, `firebase.firestore().collection('uidToFamily').doc(firebase.auth().currentUser.uid).set({familyUid:'<another family uid>'})` in the console is denied, and so is listing `joinCodes`
 - [ ] **Refresh after join** — refresh the page after joining; verify it loads correctly (no infinite spinner, no blank page)
 - [ ] **Sign out** — sign out; verify auth screen appears
