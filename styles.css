@@ -2142,6 +2142,8 @@ input[type="date"]:focus, input[type="time"]:focus { border-color: var(--primary
 .mgmt-member-info { flex: 1; min-width: 0; }
 .mgmt-member-name { font-size: 14px; font-weight: 700; color: var(--gray-900); }
 .mgmt-member-role { font-size: 11px; color: var(--gray-500); font-weight: 600; }
+.class-notice { display: flex; gap: 8px; margin-bottom: 12px; padding: 10px 12px; border-radius: 12px; background: var(--primary-50); color: var(--gray-700); font-size: 13px; font-weight: 500; line-height: 1.5; }
+.class-notice button { background: none; border: none; padding: 0; font: inherit; color: var(--primary-600); text-decoration: underline; cursor: pointer; }
 .mgmt-school-info { font-size: 11px; color: var(--gray-400); font-weight: 600; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .mgmt-icon-btn { background: none; border: none; cursor: pointer; opacity: 0.4; padding: 4px 5px; line-height: 1; font-size: 15px; transition: opacity var(--t-fast); flex-shrink: 0; }

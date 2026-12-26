@@ -196,5 +196,29 @@ await check('settings: only the admin edits', assertFails(setDoc(doc(parentA, 'a
 await check('…and can', assertSucceeds(setDoc(doc(adm, 'appConfig/featureFlags'), { x: 2 }, { merge: true })));
 await check('school names: a parent adds one', assertSucceeds(setDoc(doc(parentA, 'schoolIndex/cities_list'), { cities: ['x'] }, { merge: true })));
 await check('school names: a guest can\'t', assertFails(setDoc(doc(guest, 'schoolIndex/cities_list'), { cities: [] })));
+
+// ── Share links: parents make and manage them; a kid's account only passes on list changes ──
+await env.withSecurityRulesDisabled(async c => { const d = c.firestore();
+  const fill = Array.from({ length: 10 }, (_, i) => ({ name: 'm' + i, role: 'parent' }));
+  await setDoc(doc(d, 'families/famS'), { members: [...fill, { name: 'אבא', role: 'parent' }, { name: 'נועה', role: 'kid' }] });
+  for (const [u, memberName] of [['kidS', 'נועה'], ['dadS', 'אבא']]) await setDoc(doc(d, 'uidToFamily', u), { familyUid: 'famS', memberName });
+  for (const [u, code, memberName] of [['kidCode', 'KIDCD', 'נועה'], ['dadCode', 'DADCD', 'אבא'], ['anyCode', 'ANYCD', null]]) {
+    await setDoc(doc(d, 'uidToFamily', u), { familyUid: 'famS' });
+    await setDoc(doc(d, 'joinCodes', code), { ownerUid: 'famS', ...(memberName ? { memberName } : {}) });
+  }
+});
+const viaCode = (uid, code) => env.authenticatedContext(uid, { email: code.toLowerCase() + '@fh.familyhub' }).firestore();
+const share = { familyUid: 'famS', listId: 'l', mode: 'claim', name: 'x', items: [] };
+for (const [who, db, kid] of [['owner', as('famS')], ['joined parent', as('dadS')], ['parent on a code', viaCode('dadCode', 'DADCD')], ['general family code', viaCode('anyCode', 'ANYCD')], ['kid', as('kidS'), true], ['kid on a code', viaCode('kidCode', 'KIDCD'), true]]) {
+  const ok = kid ? assertFails : assertSucceeds, may = kid ? 'may not' : 'may';
+  const id = 'sh-' + who;
+  await check(`share link: ${who} ${may} create`, ok(setDoc(doc(db, 'publicShares', id + '-new'), share)));
+  await env.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'publicShares', id), share));
+  await check(`share link: ${who} ${may} let guests edit`, ok(updateDoc(doc(db, 'publicShares', id), { allowEdits: true })));
+  await check(`share link: ${who} passes on list changes`, assertSucceeds(updateDoc(doc(db, 'publicShares', id), { items: [{ id: 1 }], name: 'y', meta: {}, steps: [], updatedAt: 1 })));
+  await check(`share link: ${who} ${may} remove`, ok(deleteDoc(doc(db, 'publicShares', id))));
+}
+await check('share link: another family can\'t create one here', assertFails(setDoc(doc(as('famA'), 'publicShares/x1'), share)));
+await check('share link: a guest still marks items', assertSucceeds((async () => { await env.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'publicShares/g1'), { ...share, items: [{ id: 1 }] })); await updateDoc(doc(guest, 'publicShares/g1'), { items: [{ id: 1, done: true }], updatedAt: 2 }); })()));
 console.log(`\n${pass} passed, ${fail} failed`);
 await env.cleanup(); process.exit(fail ? 1 : 0);

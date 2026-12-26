@@ -106,7 +106,8 @@ service cloud.firestore {
     // Public list shares (guest links). The document id is the secret token in the link.
     //  - get:    any signed-in user (guests are signed in anonymously) who knows the token.
     //            No `list`, so tokens can't be enumerated.
-    //  - create/update/delete: family members only (the owner syncing/revoking its shares).
+    //  - create/delete, and turning guests' edits on or off: the family's parents. A kid's own
+    //            account only passes on changes to the list (items, name, details).
     //  - guest update: only on joint shares (mode 'edit' = shared marking, 'claim' = who brings what), and only the `items`
     //            array (+ updatedAt) — same length, mode/name/meta/steps/owner untouched.
     //            Rules can't iterate an array, so a guest could still alter an item's fields;
@@ -118,19 +119,54 @@ service cloud.firestore {
          familyOfUid(request.auth.uid) == familyUid)
       );
     }
+    // The family member this account joined as: a join code's shared account is that code's member,
+    // a personal account the one in its mapping. null = joined with the general family code.
+    function myMemberName() {
+      return request.auth.token.get('email', '').matches('^[a-z0-9]+@fh[.]familyhub$')
+        ? (exists(/databases/$(database)/documents/joinCodes/$(inviteCode()))
+            ? joinCodeData(inviteCode()).get('memberName', null) : null)
+        : get(/databases/$(database)/documents/uidToFamily/$(request.auth.uid)).data.get('memberName', null);
+    }
+    function isKidNamed(member, name) {
+      return member.get('name', '') == name && member.get('role', '') == 'kid';
+    }
+    // Rules can't loop: the first 12 members, in a chain of ? : (see anyKidIn below)
+    function anyKidNamed(m, name) {
+      return m.size() <= 0 ? false : isKidNamed(m[0], name) ? true
+        : m.size() <= 1 ? false : isKidNamed(m[1], name) ? true
+        : m.size() <= 2 ? false : isKidNamed(m[2], name) ? true
+        : m.size() <= 3 ? false : isKidNamed(m[3], name) ? true
+        : m.size() <= 4 ? false : isKidNamed(m[4], name) ? true
+        : m.size() <= 5 ? false : isKidNamed(m[5], name) ? true
+        : m.size() <= 6 ? false : isKidNamed(m[6], name) ? true
+        : m.size() <= 7 ? false : isKidNamed(m[7], name) ? true
+        : m.size() <= 8 ? false : isKidNamed(m[8], name) ? true
+        : m.size() <= 9 ? false : isKidNamed(m[9], name) ? true
+        : m.size() <= 10 ? false : isKidNamed(m[10], name) ? true
+        : m.size() <= 11 ? false : isKidNamed(m[11], name) ? true
+        : false;
+    }
+    function isKidAccount(familyUid) {
+      return request.auth.uid == familyUid ? false
+        : myMemberName() == null ? false
+        : anyKidNamed(get(/databases/$(database)/documents/families/$(familyUid)).data.get('members', []), myMemberName());
+    }
     match /publicShares/{token} {
       allow get: if request.auth != null;
-      allow create: if isFamilyMember(request.resource.data.familyUid);
+      allow create: if isFamilyMember(request.resource.data.familyUid)
+        && !isKidAccount(request.resource.data.familyUid);
       allow update: if
         (isFamilyMember(resource.data.familyUid) &&
-         request.resource.data.familyUid == resource.data.familyUid)
+         request.resource.data.familyUid == resource.data.familyUid &&
+         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['items', 'name', 'meta', 'steps', 'updatedAt'])
+          || !isKidAccount(resource.data.familyUid)))
         ||
         (request.auth != null &&
          resource.data.mode in ['edit', 'claim'] &&
          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['items', 'updatedAt']) &&
          request.resource.data.items is list &&
          request.resource.data.items.size() == resource.data.items.size());
-      allow delete: if isFamilyMember(resource.data.familyUid);
+      allow delete: if isFamilyMember(resource.data.familyUid) && !isKidAccount(resource.data.familyUid);
     }
     // Guest edit requests on a link whose owner allowed edits (add / rename / delete an item).
     // Write-only for guests; the onShareEdit function applies each one to the owner's list
