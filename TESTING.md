@@ -24,6 +24,7 @@ Run through this before any significant deploy (major refactor, new feature, Clo
 - [ ] **Delete account (joined parent)** — the hint and prompt say only you are deleted; afterwards the family still has its lists and other members, and your profile is gone
 - [ ] **Class data is only for the class** — automated: `cd rules-tests && npm test`. By hand after a rules deploy: the community and homework tabs load for a parent, a joined parent and a kid; adding a kid to a class shows the class; a committee parent sees requests waiting for approval; the admin panel's lists load
 - [ ] **Class notice** — adding a kid, editing a kid, and the "update school" card from Webtop / Mashov each say what the class's other families will see; the link opens the privacy policy
+- [ ] **Share links are the parents'** — a list's menu has "שתף" for a parent and not for a kid; a kid can still tick and edit items on a list that is shared, and guests see it
 - [ ] **New school request** — give a kid a school that isn't listed; the admin gets the request (one per school, however many families ask)
 - [ ] **Membership can't be forged** — automated: `cd rules-tests && npm install && npm test` (needs Java). By hand: signed in with an unrelated account, `firebase.firestore().collection('uidToFamily').doc(firebase.auth().currentUser.uid).set({familyUid:'<another family uid>'})` in the console is denied, and so is listing `joinCodes`
 - [ ] **Refresh after join** — refresh the page after joining; verify it loads correctly (no infinite spinner, no blank page)

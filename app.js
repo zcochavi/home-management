@@ -15342,7 +15342,10 @@ function _genShareToken() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('');
 }
 
+// Share links are the parents' to make and manage (Play's rules for apps with kids: an adult controls
+// what leaves the family). firestore.rules refuses a kid's account too.
 function listOpenShareMenu(listId) {
+  if (!isParent()) return;
   const list = (S.lists || []).find(l => l.id === listId);
   if (!list) return;
   const shares = list.publicShares || [];
@@ -15417,6 +15420,7 @@ function listOpenShareMenu(listId) {
 }
 
 async function listCreateShare(listId) {
+  if (!isParent()) return;
   const list = (S.lists || []).find(l => l.id === listId);
   if (!list || !S.uid) return;
   const mode = document.querySelector('input[name="shareMode"]:checked')?.value;
@@ -15437,6 +15441,7 @@ const _shareCanAllowEdits = (list, mode) => mode !== 'readonly' && list.type !==
 
 // Turn edits on/off on an existing link; the link (URL) stays the same
 async function listSetShareEdits(listId, token, on) {
+  if (!isParent()) return;
   const list = (S.lists || []).find(l => l.id === listId);
   if (!list || !S.uid) return;
   const publicShares = (list.publicShares || []).map(s => {
@@ -15509,6 +15514,7 @@ function _eventListLinkHtml(ev) {
 }
 
 async function listRevokeShare(listId, token) {
+  if (!isParent()) return;
   _cmodalClose(false);
   const ok = await _confirm('לבטל את הקישור?\nהגישה תחסם מיד.', { danger: true, okLabel: 'בטל קישור' });
   if (!ok) return;
@@ -16504,7 +16510,7 @@ function _listTileMenu(listId, btn, pt) {
     ${list.type === 'recipe' ? `<button class="list-tile-popup-item" onclick="listShowStats('${listId}');_closeTileMenu()"><span class="mi-ico">📊</span><span>סטטיסטיקות</span></button>` : ''}
     <button class="list-tile-popup-item" onclick="_closeTileMenu();listPickPhoto('${listId}')"><span class="mi-ico">📷</span><span>${list.photo ? 'החלף תמונה' : 'הוסף תמונה'}</span></button>
     ${list.photo ? `<button class="list-tile-popup-item" onclick="_closeTileMenu();listRemovePhoto('${listId}')"><span class="mi-ico">🖼️</span><span>הסר תמונה</span></button>` : ''}
-    <button class="list-tile-popup-item" onclick="_closeTileMenu();listOpenShareMenu('${listId}')"><span class="mi-ico">🔗</span><span>שתף</span></button>
+    ${isParent() ? `<button class="list-tile-popup-item" onclick="_closeTileMenu();listOpenShareMenu('${listId}')"><span class="mi-ico">🔗</span><span>שתף</span></button>` : ''}
     <button class="list-tile-popup-item" onclick="listSetArchived('${listId}',${!list.archived});_closeTileMenu()"><span class="mi-ico">${list.archived ? '📤' : '📦'}</span><span>${list.archived ? 'הוצא מארכיון' : 'העבר לארכיון'}</span></button>
     ${isParent() && list.createdBy === S.user ? `<button class="list-tile-popup-item list-tile-popup-danger" onclick="_closeTileMenu();listDelete('${listId}')"><span class="mi-ico">🗑</span><span>מחק רשימה</span></button>` : ''}
   `;
