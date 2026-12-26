@@ -4391,6 +4391,7 @@ function renderMgmtMembers() {
           </select>
           <input class="auth-input" id="mgmtEditClassNum_${i}" placeholder="כיתה (מספר/שם)" value="${esc(m.school?.classNum||'')}" style="flex:1" maxlength="20" ${!m.school?.name ? 'disabled' : ''}>
         </div>
+        ${_classNoticeHtml()}
       </div>
       <div style="display:flex;gap:8px;align-items:center">
         <button class="auth-btn-main" style="padding:8px 16px;width:auto" onclick="saveMgmtEdit(${i},'${esc(m.name)}')">✓ שמור</button>
@@ -4459,6 +4460,7 @@ function setMgmtNewRole(role) {
   const section = el('mgmtNewKidSection');
   if (section) {
     section.style.display = role === 'kid' ? 'block' : 'none';
+    el('mgmtNewClassNotice').innerHTML = _classNoticeHtml();
     const gradeEl = el('mgmtEditGrade_new');
     if (gradeEl && !gradeEl.options.length)
       gradeEl.innerHTML = GRADE_OPTIONS.map(g => `<option value="${g}">${g ? 'כיתה ' + g : 'כיתה...'}</option>`).join('');
@@ -4993,6 +4995,12 @@ function purgeKidHomework(kidName, members, oldWebtopCode) {
     // copy — after a school merge it's the same class under another name)
   }
   return extra;
+}
+
+// Shown wherever a parent puts a kid in a class: what registerInClass (below) lets the class's other
+// families see. Keep the two, and section 2 of privacy.html, in step.
+function _classNoticeHtml() {
+  return `<div class="class-notice"><span aria-hidden="true">👥</span><span>המשפחות האחרות בכיתה יראו את שם הילד/ה, שם המשפחה, המין ותאריך הלידה. <button type="button" onclick="openPrivacy()">מדיניות הפרטיות</button></span></div>`;
 }
 
 async function registerInClass(kidName, school) {
@@ -13010,6 +13018,7 @@ function _renderHwSchoolSuggest(kidName) {
     </div>` : ''}
     <div class="hw-school-sugg-sub">${cur.city ? (kind === 'spelling' ? 'אותו בית ספר ואותה כיתה — רק כתוב אחרת. לעדכן?' : 'זה שונה ממה שרשום אצלנו — לעדכן?') : `לעדכן את פרטי בית הספר? כך ${esc(kidName)} ${g('מצטרף','מצטרפת','מצטרף/ת')} לכיתה ב-FamilyHub.`}
       <button class="hw-school-why" onclick="_schoolChangeWhy('${esc(kidName)}')">מה זה אומר?</button></div>
+    ${kind === 'spelling' ? '' : _classNoticeHtml()}
     <div class="hw-school-sugg-btns">
       <button class="hw-resync-btn" onclick="_applySyncedSchool('${esc(kidName)}')">✓ עדכון</button>
       <button class="hw-wiz-later" onclick="_dismissSchoolSuggest('${esc(kidName)}','${esc(sig)}')">לא עכשיו</button>
@@ -15333,7 +15342,10 @@ function _genShareToken() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('');
 }
 
+// Share links are the parents' to make and manage (Play's rules for apps with kids: an adult controls
+// what leaves the family). firestore.rules refuses a kid's account too.
 function listOpenShareMenu(listId) {
+  if (!isParent()) return;
   const list = (S.lists || []).find(l => l.id === listId);
   if (!list) return;
   const shares = list.publicShares || [];
@@ -15408,6 +15420,7 @@ function listOpenShareMenu(listId) {
 }
 
 async function listCreateShare(listId) {
+  if (!isParent()) return;
   const list = (S.lists || []).find(l => l.id === listId);
   if (!list || !S.uid) return;
   const mode = document.querySelector('input[name="shareMode"]:checked')?.value;
@@ -15428,6 +15441,7 @@ const _shareCanAllowEdits = (list, mode) => mode !== 'readonly' && list.type !==
 
 // Turn edits on/off on an existing link; the link (URL) stays the same
 async function listSetShareEdits(listId, token, on) {
+  if (!isParent()) return;
   const list = (S.lists || []).find(l => l.id === listId);
   if (!list || !S.uid) return;
   const publicShares = (list.publicShares || []).map(s => {
@@ -15500,6 +15514,7 @@ function _eventListLinkHtml(ev) {
 }
 
 async function listRevokeShare(listId, token) {
+  if (!isParent()) return;
   _cmodalClose(false);
   const ok = await _confirm('לבטל את הקישור?\nהגישה תחסם מיד.', { danger: true, okLabel: 'בטל קישור' });
   if (!ok) return;
@@ -16495,7 +16510,7 @@ function _listTileMenu(listId, btn, pt) {
     ${list.type === 'recipe' ? `<button class="list-tile-popup-item" onclick="listShowStats('${listId}');_closeTileMenu()"><span class="mi-ico">📊</span><span>סטטיסטיקות</span></button>` : ''}
     <button class="list-tile-popup-item" onclick="_closeTileMenu();listPickPhoto('${listId}')"><span class="mi-ico">📷</span><span>${list.photo ? 'החלף תמונה' : 'הוסף תמונה'}</span></button>
     ${list.photo ? `<button class="list-tile-popup-item" onclick="_closeTileMenu();listRemovePhoto('${listId}')"><span class="mi-ico">🖼️</span><span>הסר תמונה</span></button>` : ''}
-    <button class="list-tile-popup-item" onclick="_closeTileMenu();listOpenShareMenu('${listId}')"><span class="mi-ico">🔗</span><span>שתף</span></button>
+    ${isParent() ? `<button class="list-tile-popup-item" onclick="_closeTileMenu();listOpenShareMenu('${listId}')"><span class="mi-ico">🔗</span><span>שתף</span></button>` : ''}
     <button class="list-tile-popup-item" onclick="listSetArchived('${listId}',${!list.archived});_closeTileMenu()"><span class="mi-ico">${list.archived ? '📤' : '📦'}</span><span>${list.archived ? 'הוצא מארכיון' : 'העבר לארכיון'}</span></button>
     ${isParent() && list.createdBy === S.user ? `<button class="list-tile-popup-item list-tile-popup-danger" onclick="_closeTileMenu();listDelete('${listId}')"><span class="mi-ico">🗑</span><span>מחק רשימה</span></button>` : ''}
   `;
