@@ -2,7 +2,7 @@
   "name": "familyhub-rules-tests",
   "private": true,
   "scripts": {
-    "test": "firebase emulators:exec --only firestore --project demo-fh \"node rules.test.mjs\""
+    "test": "firebase emulators:exec --only firestore --project demo-fh \"node rules.test.mjs && node --test account-deletion.test.js request-school.test.js\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.0",

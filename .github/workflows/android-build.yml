@@ -3,8 +3,16 @@ name: Build Android app
 # Builds an installable debug APK of the FamilyHub Android app (the web app
 # wrapped with Capacitor). Download it from the run's "Artifacts" section.
 # Never deploys anything and is not part of the web deploy path.
+#
+# For Google Play: run it by hand with "release" ticked. That builds a signed app bundle (.aab)
+# instead, to download from the run's artifacts and upload in Play Console.
 on:
   workflow_dispatch:
+    inputs:
+      release:
+        description: 'Google Play: build a signed app bundle (AAB)'
+        type: boolean
+        default: false
   # PR checks only for changes to the app itself, so web-only PRs on the normal
   # feature-branch -> main -> gh-pages path are never held up by an Android build.
   pull_request:
@@ -24,6 +32,7 @@ on:
 jobs:
   build:
     name: Build debug APK
+    if: ${{ !inputs.release }}
     runs-on: ubuntu-latest
     permissions:
       contents: write   # to publish the APK to the android-latest release
@@ -104,3 +113,78 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "FamilyHub Android (latest test build)" \
             --notes "Test build from main, commit ${GITHUB_SHA::7} ($(date -u '+%Y-%m-%d %H:%M UTC')). Replaced automatically by every new build. Install: download FamilyHub.apk on the phone and open it."
+
+  release:
+    name: Build Google Play bundle
+    if: ${{ inputs.release }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the version number is the commit count
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      # Play rejects a bundle whose version code isn't higher than every earlier upload.
+      # The commit count only grows on main; a new bundle needs at least one new commit.
+      - name: Version
+        run: |
+          CODE=$(git rev-list --count HEAD)
+          echo "ANDROID_VERSION_CODE=$CODE" >> "$GITHUB_ENV"
+          echo "ANDROID_VERSION_NAME=1.0.$CODE" >> "$GITHUB_ENV"
+          echo "ANDROID_STORE_BUILD=1" >> "$GITHUB_ENV"
+
+      - name: Install Capacitor
+        run: npm ci
+        working-directory: mobile
+
+      - name: Copy web app into the Android project
+        run: npm run sync
+        working-directory: mobile
+
+      # Unlike the test APK, never falls back to a throwaway key: Play ties the app to this one
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "::error::ANDROID_KEYSTORE_BASE64 secret not set"; exit 1; fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.p12"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload.p12" >> "$GITHUB_ENV"
+
+      - name: Build bundle
+        run: ./gradlew bundleRelease --no-daemon
+        working-directory: mobile/android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
+      - name: Check the signature
+        run: |
+          AAB=mobile/android/app/build/outputs/bundle/release/app-release.aab
+          jarsigner -verify "$AAB" | tee /tmp/verify.txt
+          grep -q 'jar verified' /tmp/verify.txt
+          cp "$AAB" "$RUNNER_TEMP/FamilyHub-$ANDROID_VERSION_NAME.aab"
+          {
+            echo "### FamilyHub $ANDROID_VERSION_NAME (version code $ANDROID_VERSION_CODE)"
+            echo '```'
+            keytool -printcert -jarfile "$AAB" | grep -E 'SHA1:|SHA256:'
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FamilyHub-play-${{ env.ANDROID_VERSION_NAME }}
+          path: ${{ runner.temp }}/FamilyHub-*.aab
+          retention-days: 30

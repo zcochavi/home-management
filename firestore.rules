@@ -2,15 +2,9 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Webtop homework — written only by Cloud Functions, readable by any authenticated user
-    match /webtopClasses/{classId} {
-      allow read: if request.auth != null;
-      allow write: if false;
-    }
-
     // Webtop in-flight login nonces (guid + uniqueId for an OTP login awaiting its code).
     // Written and read only by Cloud Functions (the admin SDK bypasses these rules); never
-    // exposed to clients, so the catch-all below must also exclude this collection.
+    // exposed to clients.
     match /webtopPendingLogins/{pendingId} {
       allow read, write: if false;
     }
@@ -91,20 +85,20 @@ service cloud.firestore {
     }
 
     // In-flight Google Calendar consent from the Android app (one-time `state` nonces) —
-    // server-side only, like gcalTokens; also excluded from the catch-all below.
+    // server-side only, like gcalTokens.
     match /gcalAuthStates/{doc} {
       allow read, write: if false;
     }
 
     // Google Calendar refresh tokens — server-side only (Cloud Functions via the Admin SDK).
-    // Clients must never read these, so no rule grants access (and the catch-all excludes it).
+    // Clients must never read these.
     match /gcalTokens/{doc} {
       allow read, write: if false;
     }
 
     // Claude connector sign-in state (OAuth clients, one-time codes, access/refresh tokens) —
     // server-side only (functions/mcp.js via the Admin SDK). A client that could write here could
-    // mint itself a token for any family, so these are also excluded from the catch-all below.
+    // mint itself a token for any family.
     match /mcpClients/{doc}   { allow read, write: if false; }
     match /mcpAuthCodes/{doc} { allow read, write: if false; }
     match /mcpTokens/{doc}    { allow read, write: if false; }
@@ -154,23 +148,119 @@ service cloud.firestore {
         && (!('by'   in request.resource.data) || (request.resource.data.by   is string && request.resource.data.by.size()   <= 30));
     }
 
-    // All other collections (school community directory, pending requests, etc.) — any authenticated user may read/write, same as before this file
-    // existed. These are intentionally cross-family (community features).
-    // Firestore evaluates every matching rule as OR'd together, so "families" and "uidToFamily"
-    // must be explicitly excluded here — otherwise this catch-all would re-open them anyway.
-    match /{collection}/{rest=**} {
-      allow read, write: if request.auth != null
-        && !(collection in ['families', 'uidToFamily', 'joinCodes', 'webtopClasses', 'webtopPendingLogins', 'publicShares', 'gcalTokens', 'gcalAuthStates',
-                            'mcpClients', 'mcpAuthCodes', 'mcpTokens']);
+    // ── School community ──────────────────────────────────────
+    // A class's data (kids' names and birthdays, posts, homework) is for families with a kid in
+    // that class. The class id is built from the kid's school in the family document (classIdFor
+    // in app.js: city~~school~~grade~~class; a grade's or school's id is its first 3 or 2 parts),
+    // so that document decides, and there is nothing else to keep in step.
+    // Which class a kid is in is the parent's own statement, as in the app: nobody verifies it.
+    function isAdmin() {
+      return request.auth != null && request.auth.uid == 'TirsqoPeWHfpB3kIULJh4UM3e2r1'; // ADMIN_UID in functions/index.js
+    }
+    // The caller's family; an error (= denied) for guests and accounts with no family
+    function myFamilyUid() {
+      return exists(/databases/$(database)/documents/families/$(request.auth.uid)) ? request.auth.uid : familyOfUid(request.auth.uid);
+    }
+    function myFamily() {
+      return get(/databases/$(database)/documents/families/$(myFamilyUid())).data;
+    }
+    function hasFamily() {
+      return request.auth != null && myFamily().keys().size() > 0;
+    }
+    // _n() in functions/mcp.js
+    function norm(s) {
+      return s.replace('[\\s\\p{Z}]+', ' ').trim().replace('/', '-').replace('~', '');
+    }
+    function schoolIs(school, id) {
+      return (id.size() < 3 || school.get('grade', '') == id[2])
+        && (id.size() < 4 || (school.get('classNum', null) is string ? norm(school.classNum) : '') == id[3])
+        && norm(school.get('city', '')) == id[0]
+        && (school.get('name', null) is string ? norm(school.name) : '') == id[1];
+    }
+    function kidIn(member, id) {
+      return member.get('school', null) is map ? schoolIs(member.school, id) : false;
+    }
+    // Rules can't loop: the first 12 family members are looked at. Keep it a chain of ? : — the
+    // same chain written with || is evaluated over and over when it comes out false, and runs
+    // into the limit of 1000 expressions per request even for a small family.
+    function anyKidIn(m, id) {
+      return m.size() <= 0 ? false : kidIn(m[0], id) ? true
+        : m.size() <= 1 ? false : kidIn(m[1], id) ? true
+        : m.size() <= 2 ? false : kidIn(m[2], id) ? true
+        : m.size() <= 3 ? false : kidIn(m[3], id) ? true
+        : m.size() <= 4 ? false : kidIn(m[4], id) ? true
+        : m.size() <= 5 ? false : kidIn(m[5], id) ? true
+        : m.size() <= 6 ? false : kidIn(m[6], id) ? true
+        : m.size() <= 7 ? false : kidIn(m[7], id) ? true
+        : m.size() <= 8 ? false : kidIn(m[8], id) ? true
+        : m.size() <= 9 ? false : kidIn(m[9], id) ? true
+        : m.size() <= 10 ? false : kidIn(m[10], id) ? true
+        : m.size() <= 11 ? false : kidIn(m[11], id) ? true
+        : false;
+    }
+    function inScope(scopeId) {
+      let id = scopeId.split('~~');
+      let members = myFamily().members;
+      return request.auth == null ? false : isAdmin() ? true : anyKidIn(members, id);
+    }
+    function isCommitteeOf(cid) {
+      return request.auth != null && (myFamily().get('role', '') == 'committee'
+        || myFamily().get('committeeClasses', []).hasAny([cid, '*']));
     }
 
-    // Collection-group queries (e.g. collectionGroup('pendingEvents') in the admin Pending
-    // Requests panel) are evaluated separately from the catch-all above — Firestore only honors
-    // them against a rule shaped as {path=**}/<collectionId>/{doc}, so each collection group
-    // used that way needs its own explicit match here even though the catch-all already covers
-    // direct reads of the same documents.
-    match /{path=**}/pendingEvents/{pendingId} {
-      allow read, write: if request.auth != null;
+    match /schoolClasses/{cid} {
+      allow get, create, update: if inScope(cid);
+      match /members/{memberId} {
+        allow read: if inScope(cid);
+        // Document id: familyUid__kidName. Leaving works after the kid moved to another class too.
+        allow create, update: if inScope(cid) && memberId.split('__')[0] == myFamilyUid()
+          && request.resource.data.familyUid == myFamilyUid();
+        allow delete: if request.auth != null && memberId.split('__')[0] == myFamilyUid();
+      }
+      match /events/{doc}         { allow read, write: if inScope(cid); }
+      match /homework/{doc}       { allow read, write: if inScope(cid); }
+      match /syncedHomework/{doc} { allow read: if inScope(cid); } // written by onFamilySyncedHomework
+      match /pendingEvents/{doc} {
+        allow read: if inScope(cid) || isCommitteeOf(cid);
+        allow create: if inScope(cid);
+      }
     }
+    match /schoolGrades/{gid}/events/{doc} { allow read, write: if inScope(gid); }
+    match /schools/{sid}/events/{doc}      { allow read, write: if inScope(sid); }
+    // The admin's list of everything waiting for approval (a collection-group query)
+    match /{path=**}/pendingEvents/{doc} { allow read: if isAdmin(); }
+
+    // Committee applications: parents of the class vote on them. Hold the applicant's name.
+    match /committeeApplications/{doc} {
+      allow read: if isAdmin() || hasFamily();
+      allow create: if hasFamily() && request.resource.data.applicantUid == myFamilyUid();
+      allow update: if isAdmin() || inScope(resource.data.classId);
+      allow delete: if isAdmin() || (request.auth != null && resource.data.applicantUid == myFamilyUid());
+    }
+
+    // City / school names for autocomplete
+    match /schoolIndex/{doc} {
+      allow read: if request.auth != null;
+      allow create, update: if isAdmin() || hasFamily();
+    }
+    // Requests for a school that isn't listed: sent through the requestSchool function
+    match /pendingSchools/{doc} { allow read: if isAdmin(); }
+
+    // Settings for everyone, edited in the admin panel
+    match /appConfig/{doc} {
+      allow read: if request.auth != null;
+      allow write: if isAdmin();
+    }
+
+    // Usage sessions: a device writes its own family's; only the server reads them
+    match /sessions/{doc} {
+      allow create: if hasFamily() && request.resource.data.familyUid == myFamilyUid();
+      allow update: if request.auth != null && resource.data.familyUid == myFamilyUid()
+        && request.resource.data.familyUid == resource.data.familyUid;
+    }
+    match /adminLog/{doc} { allow read: if isAdmin(); }
+
+    // Everything else (messages to the admin, presence, webtopClasses, prices, ...) is reached
+    // only through Cloud Functions. A new collection the app reads directly needs a rule here.
   }
 }
