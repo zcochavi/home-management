@@ -10854,12 +10854,13 @@ function renderShoppingList() {
   // Prices (only with the groceryPrices switch and the family's choice — see SHOPPING LIST PRICES)
   const gp = _gpOn();
   if (gp) _gpRefresh();
+  const gpLines = gp ? _gpLines() : null;
   if (!hasContent) {
     el('shoppingListEl').innerHTML = _groceryEmptyHtml();
     el('doneShoppingBtn').style.display = 'none';
     return;
   }
-  let html = _smartFillBtnHtml() + (gp ? _gpTotalHtml() : (_gpFeature() ? _gpInviteHtml() : ''));
+  let html = _smartFillBtnHtml() + (gp ? _gpTotalHtml(gpLines) : (_gpFeature() ? _gpInviteHtml() : ''));
   const cats = getGroceryCats();
   const knownCats = new Set(cats.map(c => c.name));
 
@@ -10873,7 +10874,7 @@ function renderShoppingList() {
       ? 'background:#fff3e0;color:#e65100'
       : 'background:#e9f5ff;color:#2b6cb0';
     const qtyBadge = `<span class="unit-badge slist-req-badge" style="${badgeStyle}">${fmtQty(requested, item.qtyType)}</span>`;
-    const line = gp ? _gpLine(item) : null;
+    const line = gp ? gpLines.get(item) : null;
     return `<div class="slist-item${item.smart && _smartJustAdded.has(item.id) ? ' gfill-new' : ''}">
       <div class="slist-item-name">${item.smart ? '<span class="gfill-mark" title="נוסף ע״י מילוי חכם">✨</span>' : ''}${esc(item.name)} ${qtyBadge}${line ? _gpProductLine(line, item.poolId) + _gpDealHtml(line, item.id) : item.smart && item.smartWhy ? `<div class="gfill-why">${esc(item.smartWhy)}</div>` : ''}</div>
       ${line ? _gpPriceHtml(line, actual) : ''}
@@ -10917,7 +10918,7 @@ function renderShoppingList() {
       const gapHtml = actual !== requested
         ? `<span class="cart-req-qty">מ-${fmtQty(requested, item.qtyType)}</span>`
         : '';
-      const line = gp ? _gpLine(item) : null;
+      const line = gp ? gpLines.get(item) : null;
       return `<div class="cart-item">
         <div class="cart-item-name">${esc(item.name)} <span class="unit-badge" style="background:var(--gray-100);color:var(--gray-500)">${fmtQty(actual, item.qtyType)}</span>${gapHtml}</div>
         ${line ? _gpPriceHtml(line, actual) : ''}
@@ -11026,6 +11027,7 @@ async function doneShopping() {
       });
   } catch(e) { console.error('doneShopping notif:', e); }
   // Save to history (most recent first): the trips of the admin's period (0 = no limit), up to SHOP_HISTORY_MAX
+  const paidLines = _gpOn() ? _gpLines(S.inCart) : null; // deals count what was bought, not what was missed
   const entry = {
     id: Date.now(),
     ts: Date.now(),
@@ -11033,7 +11035,7 @@ async function doneShopping() {
     bought: S.inCart.map(x => {
       const b = { name: x.name, qty: x.qty || 1, qtyType: x.qtyType || 'count', ..._itemCode(x) };
       // With prices on: the price paid, and remembered on the pool item for the ▲/▼ next time
-      const line = _gpOn() ? _gpLine(x) : null;
+      const line = paidLines ? paidLines.get(x) : null;
       if (line?.state === 'priced') {
         b.price = line.pr.price; b.total = Math.round(line.total * 100) / 100; b.chain = _gpChain(); b.chainName = _gpCfg()?.chainName || '';
         if (line.deal?.applied && line.deal.clubOk) b.deal = line.deal.desc;
@@ -11321,6 +11323,97 @@ function _gpBestDeal(pr, qty, chain) {
   if (best) return { total: best.total, regular, deal: best };
   return { total: regular, regular, deal: pending || clubOnly || null };
 }
+// ── Deals across products ── "2 for ₪12" counts any mix of the products in the promotion, so the units
+// of every line in it are pooled. entries: [{ pr, qty, units } | null]; units: counted in whole units (not
+// by weight, not an estimate). → per entry { total, regular, deal, shared: { key, units, total, regular,
+// members } | null, short: { key: units missing } }
+const _gpDealKey = p => [p.id || p.desc, Math.round(p.deal[1]), p.deal[2], p.deal[3], p.club ? 1 : 0].join('|');
+function _gpGroupDeals(entries, chain) {
+  const out = entries.map(e => e ? { ..._gpBestDeal(e.pr, e.qty, chain), shared: null, short: {} } : null);
+  const groups = new Map(); // deal key → { p, members: [entry index] }
+  entries.forEach((e, i) => {
+    if (!e?.units || !Number.isInteger(e.qty)) return;
+    (e.pr.promos || []).forEach(p => {
+      if (!p.deal || /קופון|שובר/.test(p.desc || '') || (p.club && !_gpClubs().includes(chain))) return;
+      const [, minQty, dprice, rate, weighted] = p.deal;
+      if (Math.round(minQty) < 2 || weighted || !(dprice > 0 || rate > 0)) return;
+      const key = _gpDealKey(p), g = groups.get(key) || { p, members: [] };
+      if (!g.members.includes(i)) g.members.push(i);
+      groups.set(key, g);
+    });
+  });
+  // What the deal makes these lines cost together: the dearer units go into the bundles, the rest at full price
+  const price = (g, members) => {
+    const n = Math.round(g.p.deal[1]), lines = new Map(members.map(i => [i, { total: 0, units: 0 }]));
+    const units = members.flatMap(i => Array(entries[i].qty).fill(i)).sort((a, b) => entries[b].pr.price - entries[a].pr.price);
+    const bundled = units.length - units.length % n;
+    for (let k = 0; k < bundled; k += n) {
+      const b = units.slice(k, k + n), regular = b.reduce((a, i) => a + entries[i].pr.price, 0);
+      const cost = Math.min(regular, _gpPromoCost(g.p.deal, entries[b[n - 1]].pr.price, n).total + (g.p.deal[2] > 0 ? 0 : regular - n * entries[b[n - 1]].pr.price));
+      b.forEach(i => { const l = lines.get(i); l.total += entries[i].pr.price * cost / regular; if (cost < regular - 0.001) l.units++; });
+    }
+    units.slice(bundled).forEach(i => { lines.get(i).total += entries[i].pr.price; });
+    return { lines, saves: members.reduce((a, i) => a + out[i].total - lines.get(i).total, 0) };
+  };
+  // The pool that saves the most over each line's own best deal, then the next one among the lines left
+  const taken = new Set();
+  for (;;) {
+    let best = null;
+    groups.forEach((g, key) => {
+      let members = g.members.filter(i => !taken.has(i));
+      if (members.length < 2) return;
+      let res = price(g, members);
+      for (let better = true; better && members.length > 2;) { // a line with a better deal of its own stays out
+        better = false;
+        for (const i of members) {
+          const rest = members.filter(x => x !== i), r2 = price(g, rest);
+          if (r2.saves > res.saves + 0.001) { members = rest; res = r2; better = true; break; }
+        }
+      }
+      if (res.saves > 0.001 && (!best || res.saves > best.res.saves + 0.001)) best = { key, g, members, res };
+    });
+    if (!best) break;
+    const { key, g, members, res } = best, inDeal = members.filter(i => res.lines.get(i).units);
+    const shared = { key, members: inDeal, units: inDeal.reduce((a, i) => a + res.lines.get(i).units, 0),
+      total: inDeal.reduce((a, i) => a + res.lines.get(i).total, 0), regular: inDeal.reduce((a, i) => a + out[i].regular, 0) };
+    members.forEach(i => {
+      taken.add(i);
+      const l = res.lines.get(i), applied = l.units > 0;
+      out[i].total = l.total;
+      out[i].deal = { desc: g.p.desc, end: g.p.end, club: g.p.club, clubOk: true, applied, short: 0, total: l.total, key };
+      out[i].shared = applied ? shared : null;
+    });
+  }
+  // How many more units reach each deal, counting the other lines that are in it (or free to join it)
+  groups.forEach((g, key) => {
+    const n = Math.round(g.p.deal[1]);
+    const free = g.members.filter(i => out[i].deal?.key === key || !out[i].deal?.applied);
+    const short = (n - free.reduce((a, i) => a + entries[i].qty, 0) % n) % n;
+    free.forEach(i => { if (!(out[i].deal?.key === key && out[i].deal.applied)) out[i].short[key] = short; });
+  });
+  out.forEach((o, i) => {
+    if (!o || o.deal?.applied) return;
+    const near = Object.entries(o.short).filter(([, v]) => v > 0).sort((a, b) => a[1] - b[1])[0];
+    if (!near) return;
+    const p = groups.get(near[0]).p;
+    o.deal = { desc: p.desc, end: p.end, club: p.club, clubOk: true, applied: false, short: near[1], total: o.total, key: near[0] };
+  });
+  return out;
+}
+// Every entry's price, with deals counted across the entries → Map(entry → line). Default: list and cart
+// together, the cart first — what's already taken gets the deal before what isn't
+function _gpLines(items = [...S.inCart, ...S.shoppingList]) {
+  const lines = items.map(_gpLine);
+  const deals = _gpGroupDeals(lines.map((l, i) => l.state === 'priced' && !l.pr.estimated
+    ? { pr: l.pr, qty: l.kg || Number(items[i].qty ?? 1) || 1, units: !l.pr.weighted && items[i].qtyType !== 'kg' } : null), _gpChain());
+  return new Map(items.map((x, i) => {
+    const d = deals[i];
+    if (!d) return [x, lines[i]];
+    const shared = d.shared && { ...d.shared, names: d.shared.members.map(k => items[k].name) };
+    return [x, { ...lines[i], total: d.total, regular: d.regular, deal: d.deal, shared, short: d.short }];
+  }));
+}
+// One entry on its own (its deals by its own quantity) — _gpLines for the real price
 function _gpLine(item) {
   const pool = S.groceryPool.find(p => p.id === item.poolId);
   const code = _gpBarcode(pool);
@@ -11370,7 +11463,7 @@ const _gpDate = ms => { const d = new Date(ms); return `${d.getDate()}.${d.getMo
 // the quantity on the list (with a button to add the units that are missing for it)
 function _gpDealInfo(itemId) {
   const item = S.shoppingList.find(i => i.id === itemId);
-  const line = item && _gpLine(item);
+  const line = item && _gpLines().get(item);
   if (!line?.pr?.promos?.length) return;
   const pr = line.pr, chain = _gpChain(), member = _gpClubs().includes(chain);
   const qty = line.kg || Number(item.qty ?? 1) || 1;
@@ -11378,13 +11471,16 @@ function _gpDealInfo(itemId) {
   const deals = pr.promos.filter(p => p.deal && !/קופון|שובר/.test(p.desc || ''));
   if (!deals.length) return;
   const rows = deals.map(p => {
-    const c = _gpPromoCost(p.deal, pr.price, qty);
+    const key = _gpDealKey(p), sh = line.shared?.key === key && line.shared.members.length > 1 ? line.shared : null;
+    const c = { ..._gpPromoCost(p.deal, pr.price, qty) };
+    if (!c.applied && line.short?.[key] != null) c.short = line.short[key]; // other products on the list count too
     const ok = !p.club || member;
     const status = !ok ? `🔒 לחברי מועדון ${esc(chainName)}. אם אתם חברים, סמנו את הרשת ב⚙️ ← מועדוני לקוחות`
+      : sh ? `✅ חל על ${sh.units} יח' יחד: ${esc(sh.names.join(', '))} · חוסכים ${_gpMoney(sh.regular - sh.total)}`
       : c.applied ? `✅ חל על ${line.kg ? _gpKg(qty) + ' ק"ג' : qty + " יח'"} ברשימה: ${_gpMoney(c.total)} במקום ${_gpMoney(pr.price * qty)} · חוסכים ${_gpMoney(pr.price * qty - c.total)}`
       : c.short ? `חסרות עוד ${c.short} יח' כדי לקבל את המבצע`
       : 'לא משנה את המחיר לכמות ברשימה';
-    const add = ok && c.short && !line.kg ? `<button class="gp-deal-add" onclick="_gpDealAdd(${itemId}, ${c.short})">➕ הוסיפו ${c.short} לרשימה</button>` : '';
+    const add = ok && !sh && c.short && !line.kg ? `<button class="gp-deal-add" onclick="_gpDealAdd(${itemId}, ${c.short})">➕ הוסיפו ${c.short} לרשימה</button>` : '';
     return `<div class="gp-deal-card">
       <div class="gp-deal-desc">🏷️ ${esc(p.desc)}</div>
       ${_gpDealWords(p.deal, pr) ? `<div class="gp-deal-what">${esc(_gpDealWords(p.deal, pr))}</div>` : ''}
@@ -11429,9 +11525,9 @@ function _gpPriceHtml(line, qty) {
   return `<div class="gp-price"><b class="${line.est ? 'gp-est' : ''}">${line.est ? '~' : ''}${_gpMoney(line.total)}</b>${was || estChip || badge || mult}</div>`;
 }
 // The card above the list: the estimated total, what is already in the cart, and the branch
-function _gpTotalHtml() {
+function _gpTotalHtml(all = _gpLines()) {
   const cfg = _gpCfg();
-  const lines = [...S.shoppingList, ...S.inCart].map(x => ({ x, l: _gpLine(x), cart: S.inCart.includes(x) }));
+  const lines = [...S.shoppingList, ...S.inCart].map(x => ({ x, l: all.get(x), cart: S.inCart.includes(x) }));
   const priced = lines.filter(o => o.l.state === 'priced');
   const sum = priced.reduce((s, o) => s + o.l.total, 0);
   const cartSum = priced.filter(o => o.cart).reduce((s, o) => s + o.l.total, 0);
@@ -11732,19 +11828,20 @@ function _gpUnlink(poolId, skip) {
 // for that chain, or a real barcode), else by name. An item a branch doesn't have is counted at the
 // family branch's price, so totals stay comparable; the row says how many it found.
 let _gpCmp = null;
-function _gpCost(pr, item, pool, chain) {
+function _gpQty(pr, item, pool) { // in the product's own unit (kilos when sold by weight), or null
   let qty = Number(item.qty ?? 1) || 1;
   if (pr.weighted && item.qtyType !== 'kg') {
     const g = _gpUnitGrams(pool, pr);
     if (!g) return null;
     qty = qty * g / 1000;
   }
-  return chain ? _gpBestDeal(pr, qty, chain).total : pr.price * qty; // with that chain's deals
+  return qty;
 }
 async function openGpCompare() {
   const cfg = _gpCfg();
   if (!_gpOn()) return;
-  const items = [...S.shoppingList, ...S.inCart].map(x => ({ x, pool: S.groceryPool.find(p => p.id === x.poolId), line: _gpLine(x) }));
+  const all = _gpLines();
+  const items = [...S.shoppingList, ...S.inCart].map(x => ({ x, pool: S.groceryPool.find(p => p.id === x.poolId), line: all.get(x) }));
   const mine = cfg.chain + ':' + cfg.store;
   const key = Date.now();
   _gpCmp = { key, city: '', stores: null, res: {}, open: null, items, mine, error: null };
@@ -11793,10 +11890,13 @@ async function openGpCompare() {
 // A branch's matches → its total (missing items at the family branch's price) and per item lines
 function _gpCmpResult(matches, chain) {
   let total = 0, found = 0, counted = 0;
+  // With that chain's deals, across the products that count in the totals; the others each on its own
+  const entry = (o, m) => { const qty = m ? _gpQty(m, o.x, o.pool) : null; return qty == null ? null : { pr: m, qty, units: !m.weighted && o.x.qtyType !== 'kg' && !m.estimated && o.line.state === 'priced' }; };
+  const costs = _gpGroupDeals(_gpCmp.items.map((o, i) => entry(o, matches[i])), chain);
   const lines = _gpCmp.items.map((o, i) => {
     const m = matches[i];
     const mineCost = o.line.state === 'priced' ? o.line.total : null;
-    const cost = m ? _gpCost(m, o.x, o.pool, chain) : null;
+    const cost = costs[i] ? costs[i].total : null;
     // Only what the family's branch prices too counts in the totals — otherwise a branch that
     // found more would look pricier just for that (and the items' differences wouldn't add up)
     if (cost != null && mineCost == null) { found++; return { m, cost, how: m.how, excluded: true }; }
