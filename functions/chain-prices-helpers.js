@@ -318,8 +318,36 @@ const notAShop = s => /online|אונליין|מחסן אונליין|וולט|wo
 // product sold by weight is matched to one sold by weight (and packaged to packaged).
 // Sizes in a name — numbers and size letters ("במבה 80ג'" → 80, "ביצים *12 L" → 12 L, "3%" → 3)
 const sizeTokens = n => new Set((String(n || '').match(/\d+(?:\.\d+)?|\b(?:XL|L|M|S)\b/gi) || []).map(x => x.toUpperCase()));
+// Could p stand in for the list's product? Only then is its price a fair comparison: sold the same way, about
+// the same package, and a price in the same range (it.price: what the product costs in the family's branch)
+// A word without its plural / construct ending: עגבניה, עגבניות → עגבני; ביצי, ביצים → ביצ. (Just the first
+// letters made כרובית a כרוב, חומץ a חומוס and קורנפלקס a קורנפלור)
+const baseOf = w => { const b = /ית$/.test(w) ? w : w.replace(/(?:ים|ות|ה|ת|י)$/, ''); return b.length >= 2 ? b : w; };
+const bases = n => norm(n).split(' ').filter(x => x && !/^\d/.test(x)).map(baseOf);
+const nameSize = n => packSize(n, null, null);
+const counts = n => (String(n || '').replace(/\d+(?:\.\d+)?\s*%/g, ' ').match(/\d+(?:\.\d+)?/g) || []).map(Number).filter(x => Number.isInteger(x) && x >= 4);
+function comparable(p, it) {
+  if (!(p.price > 0)) return false;
+  // Every word of the item's name that the family's product has is in this one too ("פילה סלמון" isn't "פילה עוף")
+  const mine = bases(it.product), theirs = bases(p.name);
+  if (bases(it.name).some(w => mine.includes(w) && !theirs.includes(w))) return false;
+  if (it.weighted != null && !!p.weighted !== !!it.weighted) return false;
+  if (!p.weighted) {
+    const a = nameSize(it.product), b = nameSize(p.name);
+    if (a && b) { if (a.kind === b.kind && (b.amount / a.amount < 0.75 || b.amount / a.amount > 1.34)) return false; }
+    else if (!a && !b) { const x = counts(it.product), y = counts(p.name); if (x.length && y.length && !x.some(n => y.includes(n))) return false; } // 12 eggs, 32 rolls
+  }
+  if (it.price > 0) { const r = p.price / it.price, most = p.weighted ? 2.2 : 1.7; if (r > most || r < 1 / most) return false; } // produce varies more
+  return true;
+}
+// it: { code, product, name, weighted, price, home, chosen } — home: the product's barcode in the family's
+// branch; chosen: the family picked `code` for this chain itself. Any other code (the app's default product
+// for the chain) is a similar product, not the same one.
 function matchItem(byCode, items, it) {
-  if (it.code && byCode.get(String(it.code))) return { p: byCode.get(String(it.code)), how: 'code' };
+  const byC = it.code && byCode.get(String(it.code));
+  if (byC && (it.chosen || it.home == null)) return { p: byC, how: 'code' };
+  if (byC && String(it.home) === String(it.code)) { if (it.weighted == null || !!byC.weighted === !!it.weighted) return { p: byC, how: 'code' }; }
+  else if (byC && comparable(byC, it)) return { p: byC, how: 'name' };
   const words = n => norm(n).split(' ').filter(x => x && !/^\d/.test(x));
   const stemOf = w => w.slice(0, Math.max(3, w.length - 2)); // עגבניה / עגבניות → עגבני, ביצי / ביצים → ביצ
   const pw = words(it.product || ''), iw = words(it.name || ''), sizes = sizeTokens(it.product);
@@ -331,20 +359,22 @@ function matchItem(byCode, items, it) {
   // miss "במבה 80ג'"), each with the right first word and sold the same way
   const pool = new Map();
   for (const q of [...new Set(tries.filter(Boolean))]) {
-    const stem = stemOf(q.split(' ')[0]);
+    const first = [stemOf(iw[0] || ''), stemOf(pw[0] || '')].includes(q) ? [iw[0], pw[0]].filter(w => w && stemOf(w) === q).map(baseOf) : [baseOf(q.split(' ')[0])];
     // a wide pool: the right one may have a long name ("12 ביצי משק טריות L") and rank low on its own
     rankProducts(items, q, 120).forEach(p => {
-      if ((it.weighted == null || !!p.weighted === !!it.weighted) && (words(p.name)[0] || '').startsWith(stem)) pool.set(String(p.code), p);
+      if (comparable(p, it) && first.includes(baseOf(words(p.name)[0] || ''))) pool.set(String(p.code), p);
     });
   }
   if (!pool.size) return null;
-  // The same size first (numbers and size letters), then the most words in common, then the cheaper —
-  // the standard product rather than organic, cherry, omega-3 or a premium brand
+  // The same size first (numbers and size letters), then the most words in common, then the closest
+  // in price to the family's own (always taking the cheapest made every other branch look cheaper). With no
+  // price to go by, the cheaper: the standard product rather than organic, cherry or a premium brand
   const same = p => { const t = sizeTokens(p.name); let n = 0; sizes.forEach(x => { if (t.has(x)) n++; }); return n; };
   // then more of the product's other words ("חזה עוף טרי" → fresh, not frozen)
   const rest = pw.slice(1).filter(w => w.length > 1);
   const shared = p => { const n = norm(p.name); return rest.filter(w => n.includes(w)).length; };
-  const best = [...pool.values()].sort((a, b) => same(b) - same(a) || shared(b) - shared(a) || a.price - b.price)[0];
+  const off = p => Math.abs(Math.log(p.price / it.price));
+  const best = [...pool.values()].sort((a, b) => same(b) - same(a) || shared(b) - shared(a) || (it.price > 0 ? off(a) - off(b) : 0) || a.price - b.price)[0];
   return { p: best, how: 'name' };
 }
 
@@ -371,6 +401,7 @@ function parsePromos(xml) {
   let m;
   while ((m = re.exec(String(xml)))) {
     const b = m[1];
+    if (leaf(b, 'AdditionalIsCoupon') === '1') continue; // only with a coupon
     const clubRaw = (/<ClubI[dD]>([^<]*)<\/ClubI[dD]>/.exec(b) || [])[1] || '0';
     const club = !/^\s*0(\s|$|=|-)/.test(clubRaw) && clubRaw.trim() !== '';
     const top = { minQty: num(leaf(b, 'MinQty')), price: num(leaf(b, 'DiscountedPrice')), rate: num(leaf(b, 'DiscountRate')) };
@@ -418,9 +449,11 @@ function promoCost(promo, price, qty) {
 
 // Worth showing: a deal that really lowers the price when you buy its quantity. Coupon deals (they need a
 // coupon), gifts and spend-X deals don't change what the item costs, so they're left out
-function promoUseful(desc, deal, price) {
+// minAmt: the purchase the deal asks for. More than its own units cost means "spend ₪99 and get it for…"
+function promoUseful(desc, deal, price, minAmt = 0) {
   if (!deal || /קופון|שובר/.test(desc || '')) return false;
   const n = deal[4] || deal[1] < 1 ? 1 : Math.max(1, Math.round(deal[1] || 1));
+  if (minAmt > price * n + 0.01) return false;
   return promoCost(deal, price, n).applied;
 }
 
