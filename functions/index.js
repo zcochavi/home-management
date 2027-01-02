@@ -2924,7 +2924,7 @@ function _gpPromosFor(data, code, price) {
   const now = Date.now();
   const list = idx.map(i => data.promos[i]).filter(p => (!p[2] || p[2] <= now) && (!p[3] || p[3] >= now))
     .map(p => ({ id: p[0], desc: p[1], end: p[3], club: !!p[4], minAmt: p[5] || 0, deal: p[6].find(it => it[0] === String(code)) }))
-    .filter(p => chainPrices.promoUseful(p.desc, p.deal, price));
+    .filter(p => chainPrices.promoUseful(p.desc, p.deal, price, p.minAmt));
   return list.length ? list : undefined;
 }
 const _gpWithPromos = (data, o) => { if (!o) return o; const pr = _gpPromosFor(data, o.code, o.price); return pr ? { ...o, promos: pr } : o; };
@@ -3116,7 +3116,7 @@ exports.groceryPricesTlv = onRequestV2({ ...TLV_OPTS, timeoutSeconds: 300, memor
       }
       return res.json({ ...head, results: chainPrices.rankProducts(data.items, q, 25) });
     }
-    if (op === 'basket') { // POST {items: [{code, product, name, weighted}]} → the product for each, or null
+    if (op === 'basket') { // POST {items: [{code, product, name, weighted, price, home, chosen}]} → the product for each, or null
       let body = req.body;
       if (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) { body = {}; } }
       if (Buffer.isBuffer(body)) { try { body = JSON.parse(body.toString('utf8')); } catch (e) { body = {}; } }

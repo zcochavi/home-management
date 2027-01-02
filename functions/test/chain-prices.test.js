@@ -221,3 +221,36 @@ test('unitPriceOf: per 100 g / 100 ml from the package size, not the chain\'s ow
     <UnitOfMeasurePrice>0.03</UnitOfMeasurePrice><UnitOfMeasure>100 גרם</UnitOfMeasure><Quantity>400</Quantity><UnitQty>לא ידוע</UnitQty><bIsWeighted>0</bIsWeighted></Item></Items>`);
   assert.strictEqual(item.unitPrice, 3.48);
 });
+
+test('matching for the comparison: same package and price range, never just the cheapest', () => {
+  const it = (code, name, price, weighted = false) => ({ code, name, price, weighted });
+  const items = [it('1', 'שמן זית 250 מ"ל', 14.9), it('2', 'שמן זית כתית 750 מ"ל', 39.9), it('3', 'שמן זית זול 750 מ"ל', 24.9),
+    it('4', 'נייר טואלט 12 גלילים', 15), it('5', 'נייר טואלט 32 גלילים', 38), it('6', 'קפה נמס 50 גרם', 9.9)];
+  const by = new Map(items.map(x => [x.code, x]));
+  const m = q => { const r = cp.matchItem(by, items, { weighted: false, ...q }); return r && [r.p.code, r.how]; };
+  const oil = { product: 'שמן זית 750 מ"ל', name: 'שמן זית', price: 37, home: '99' };
+  assert.deepStrictEqual(m(oil), ['2', 'name']);
+  assert.deepStrictEqual(m({ ...oil, code: '1' }), ['2', 'name']); // the app's default there is a smaller bottle
+  assert.deepStrictEqual(m({ ...oil, code: '1', chosen: true }), ['1', 'code']); // the family's own choice
+  assert.deepStrictEqual(m({ ...oil, code: '3', home: '3' }), ['3', 'code']); // the same barcode, whatever its price
+  assert.deepStrictEqual(m({ product: 'נייר טואלט 32 גלילים', name: 'נייר טואלט', price: 40, home: '99' }), ['5', 'name']);
+  assert.strictEqual(m({ product: 'קפה נמס 200 גרם', name: 'קפה נמס', price: 30, home: '99' }), null); // nothing comparable
+});
+
+test('promotions: a deal that asks for a bigger purchase, or a coupon, is not the price', () => {
+  assert.strictEqual(cp.promoUseful('סוכר ב-1 בקנייה מעל 99', ['x', 1, 1, 0, 0], 5, 99), false);
+  assert.strictEqual(cp.promoUseful('4 ב-20', ['x', 4, 20, 0, 0], 6.9, 20), true); // the deal's own price
+  const xml = c => `<Promotion><PromotionID>1</PromotionID><AdditionalIsCoupon>${c}</AdditionalIsCoupon><PromotionItems><Item><ItemCode>5</ItemCode></Item></PromotionItems></Promotion>`;
+  assert.deepStrictEqual([cp.parsePromos(xml(1)).length, cp.parsePromos(xml(0)).length], [0, 1]);
+});
+
+test('matching by name: words that only start alike are other products (seen live)', () => {
+  const pairs = [['כרובית', 'כרובית', 'כרוב לבן'], ['חומץ בלסמי', 'חומץ בלסמי 500 מל', 'חומוס 500 גרם'],
+    ['קורנפלקס', 'קורנפלקס פיטנס 500 גרם', 'קורנפלור 500גרם'], ['פילה סלמון', 'פילה סלמון טרי', 'פילה עוף טרי'], ['סוכר', 'סוכר 1 ק"ג', 'סוכריות קולה 1']];
+  for (const [name, product, other] of pairs) {
+    const o = { code: 'o', name: other, price: 10, weighted: false }, right = { code: 'r', name: product + ' אחר', price: 12, weighted: false };
+    const q = { name, product, price: 11, weighted: false, home: '9' };
+    assert.strictEqual(cp.matchItem(new Map(), [o], q), null, other);
+    assert.strictEqual(cp.matchItem(new Map(), [o, right], q)?.p.code, 'r', product);
+  }
+});
