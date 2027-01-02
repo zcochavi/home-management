@@ -11874,7 +11874,8 @@ async function openGpCompare() {
       const st = queue.shift(), k = st.chain + ':' + st.id;
       try {
         const body = { items: items.map(o => ({ code: _gpBarcode(o.pool, st.chain), product: o.line.pr?.name || '', name: o.x.name,
-          weighted: o.line.pr ? !!o.line.pr.weighted : null })) };
+          weighted: o.line.pr ? !!o.line.pr.weighted : null, price: o.line.pr?.price || null,
+          home: _gpBarcode(o.pool) || null, chosen: !!o.pool?.barcodes?.[st.chain] })) };
         const d = await _gpFetch('basket', { chain: st.chain, store: st.id }, body);
         if (_gpCmp?.key !== key) return;
         _gpCmp.res[k] = _gpCmpResult(d.matches || [], st.chain);
@@ -11924,7 +11925,7 @@ function _gpRenderCmp() {
     const order_ = _gpCmp.items.map((o, i) => i).sort((a, b) => !!r?.lines?.[a]?.excluded - !!r?.lines?.[b]?.excluded);
     const detail = open && r && !r.error ? `<div class="gp-cmp-detail">${order_.map(i => { const o = _gpCmp.items[i], l = r.lines[i];
         const ml = mine && !isMine ? mine.lines[i] : null, d = l.m && ml?.m && l.cost != null && ml.cost != null ? l.cost - ml.cost : 0;
-        return `<div class="gp-cmp-item"><span>${esc(o.x.name)}${l.m ? `<small>${esc(l.m.name)}${l.how === 'name' ? ' · <em title="לא נמצא לפי ברקוד — זה מוצר בשם דומה">מוצר דומה</em>' : ''}</small>` : `<small class="gp-muted">${l.fallback ? 'לא נמצא — לפי המחיר אצלכם' : 'לא נמצא'}</small>`}${l.excluded ? '<small class="gp-cmp-excl">אין מחיר בסניף שלכם — לא נכלל בסכום</small>' : ''}</span>
+        return `<div class="gp-cmp-item"><span>${esc(o.x.name)}${l.m ? `<small>${esc(l.m.name)}${l.how === 'name' ? ' · <em title="לא אותו ברקוד — זה מוצר דומה">מוצר דומה</em>' : ''}</small>` : `<small class="gp-muted">${l.fallback ? 'לא נמצא — לפי המחיר אצלכם' : 'לא נמצא'}</small>`}${l.excluded ? '<small class="gp-cmp-excl">אין מחיר בסניף שלכם — לא נכלל בסכום</small>' : ''}</span>
           <span class="gp-cmp-price"><b class="${l.m && !l.excluded ? '' : 'gp-muted'}">${l.cost != null ? _gpMoney(l.cost) : '—'}</b>${Math.abs(d) >= 0.05 ? `<span class="gp-delta ${d > 0 ? 'up' : 'down'}" dir="ltr">${d > 0 ? '+' : '−'}${_gpMoney(Math.abs(d))}</span>` : ''}</span></div>`; }).join('')}
         ${!isMine ? `<button class="gp-btn gp-cmp-switch" onclick="_gpCmpSwitch('${esc(st.chain)}','${esc(st.id)}')">לעבור לסניף הזה</button>` : ''}</div>` : '';
     return `<div class="gp-cmp-row-wrap${isMine ? ' mine' : ''}${open ? ' open' : ''}">
